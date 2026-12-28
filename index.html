@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d12">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>黄家山五层现代宅 · 3D 实景与雅阁出入库模拟</title>
+  <link rel="icon" href="./villa.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="importmap">
+    {"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/addons/"}}
+  </script>
+  <script src="./vendor/gsap/gsap.min.js" defer></script>
+  <script src="./app.js" type="module"></script>
+</head>
+<body data-mode="model3d">
+  <svg id="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></symbol>
+    <symbol id="i-enter" viewBox="0 0 24 24"><path d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5"/><path d="M3 12h12m-4-4 4 4-4 4"/></symbol>
+    <symbol id="i-vr" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><path d="M3.5 9h17M3.5 15h17"/></symbol>
+    <symbol id="i-dollhouse" viewBox="0 0 24 24"><path d="M3 10.5 12 4l9 6.5V20H3z"/><path d="M9 20v-7h6v7M3 13h18"/></symbol>
+    <symbol id="i-car" viewBox="0 0 24 24"><path d="M3 14.5v-2.2a2 2 0 0 1 .9-1.7L6.2 8.2A2.5 2.5 0 0 1 8.2 7h7.6a2.5 2.5 0 0 1 2 1.2l2.3 2.4a2 2 0 0 1 .9 1.7v2.2a1.5 1.5 0 0 1-1.5 1.5H19m-14 0h-.5A1.5 1.5 0 0 1 3 14.5Z"/><circle cx="7.2" cy="16.2" r="2.1"/><circle cx="16.8" cy="16.2" r="2.1"/><path d="M5 11.2h14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M6.5 4.8a1 1 0 0 1 1.55-.89l12 7.25a1 1 0 0 1 0 1.68l-12 7.25a1 1 0 0 1-1.55-.89z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.4 5.7v12.6M15.6 5.7v12.6" stroke-width="3.6"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1.5v2.8m0 15.4v2.8M1.5 12h2.8m15.4 0h2.8M4.6 4.6l2 2m10.8 10.8 2 2M19.4 4.6l-2 2M6.6 17.4l-2 2"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14a8.8 8.8 0 0 1-10.5-10.5 8.8 8.8 0 1 0 10.5 10.5Z"/></symbol>
+    <symbol id="i-hide" viewBox="0 0 24 24"><path d="M3 3l18 18M10 5.3Q11 5 12 5q6 0 10 7-1.3 2.4-3.1 4M6 6.8Q3.6 8.9 2 12q4 7 10 7 2.4 0 4.6-1.2M10 10a3 3 0 0 0 4 4"/></symbol>
+    <symbol id="i-orbit" viewBox="0 0 24 24"><path d="M3 8l3 2-3 2M6 10c-2 0-4 1-4 3 0 3 5 5 10 5s10-2 10-5q0-2-4-3"/><circle cx="12" cy="10" r="3.6"/></symbol>
+  </svg>
+
+  <main id="stage" aria-label="黄家山五层现代宅 3D 漫游">
+    <div id="model" class="cover" aria-label="建筑三维实景模型"></div>
+
+    <div class="hud cover" id="hud">
+      <!-- Slim Top Bar: Brand | Optional Status | Compact 3-tool Capsule -->
+      <header class="topbar">
+        <div class="brand">
+          <img src="./villa.svg" alt="" width="28" height="30">
+          <div class="brandText">
+            <h1>黄家山宅</h1>
+            <small>5F 3D 实模</small>
+          </div>
+        </div>
+
+        <div id="statusPill" class="glass statusPill" hidden aria-live="polite">
+          <span class="statusDot"></span>
+          <span id="statusText">3F 中空挑高客厅</span>
+        </div>
+
+        <div class="topTools glass">
+          <button id="themeToggle" class="toolBtn" title="切换日间 / 蓝调夜景" aria-label="切换日间与蓝调夜景" aria-pressed="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg>
+          </button>
+          <button id="compass" class="toolBtn compassBtn" title="指北复位" aria-label="指北复位">
+            <svg viewBox="-24 -24 48 48" aria-hidden="true">
+              <circle r="19" stroke="currentColor" stroke-opacity=".28" stroke-width="1" fill="none"/>
+              <text x="0" y="-12" text-anchor="middle" fill="currentColor">N</text>
+              <g id="needle">
+                <path d="M0-11 3.6 2 0 0-3.6 2Z" fill="#edbe83"/>
+                <path d="M0 11 3.6 2 0 0-3.6 2Z" fill="#fff" opacity=".82"/>
+              </g>
+            </svg>
+          </button>
+          <button id="hideUi" class="toolBtn" title="纯净画面 (H)" aria-label="隐藏界面">
+            <svg class="icon" aria-hidden="true"><use href="#i-hide"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Subtle auto-fading gesture tip -->
+      <div id="gestureTip" class="glass gestureTip" hidden></div>
+
+      <!-- Unified Calm Bottom Dock: 1 Contextual Strip + 1 Main 5-Tab Bar -->
+      <section class="dockWrap" aria-label="视图与控制">
+        <!-- Context 1: Exterior presets & one-take tour -->
+        <div class="subTray glass" id="subExterior">
+          <button id="flyTour" class="accentChip" aria-pressed="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>穿窗导览</span>
+          </button>
+          <i class="sep"></i>
+          <button data-preset="sw" aria-pressed="true">西南全景</button>
+          <button data-preset="aerial">高空鸟瞰</button>
+          <button data-preset="se">东南立面</button>
+          <button data-preset="terrace">2F 露台</button>
+          <button id="orbit" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-orbit"/></svg>环绕</button>
+        </div>
+
+        <!-- Context 2: 3D Interior stations (including 1F Garage & new 3F Bathroom) -->
+        <div class="subTray glass" id="subInterior" hidden>
+          <button data-station="1f_garage">1F 车库</button>
+          <button data-station="2f_terrace">2F 露台</button>
+          <button data-station="3f_living">3F 客厅</button>
+          <button data-station="3f_bar">3F 吧台</button>
+          <button data-station="3f_dining">3F 餐厅</button>
+          <button data-station="3f_bath">3F 公卫</button>
+          <button data-station="4f_mezzanine">4F 回廊</button>
+        </div>
+
+        <!-- Context 3: 360 VR Panorama stations -->
+        <div class="subTray glass" id="subVr" hidden>
+          <button data-vr="3f_living">3F 挑空客厅</button>
+          <button data-vr="3f_bar">橡木吧台</button>
+          <button data-vr="3f_dining">3F 全景餐厅</button>
+        </div>
+
+        <!-- Context 4: Dollhouse cutaway hint -->
+        <div class="subTray glass subHintOnly" id="subDollhouse" hidden>
+          <span>拖动 360° 俯瞰剖切 · 点击房间地面光环直接飞入</span>
+        </div>
+
+        <!-- Context 5: 1:1 Honda Accord Driving Simulator -->
+        <div class="accordCard glass" id="subAccord" hidden aria-label="雅阁出入库模拟">
+          <div class="accordTop">
+            <span class="simGear" id="simGear">R</span>
+            <span class="simPhase" id="simPhase">十一代雅阁 1:1 出入库模拟</span>
+            <span class="simClear ok" id="simClear">余量 -- cm</span>
+          </div>
+          <div class="accordScroll" id="accordModes">
+            <button data-sim-mode="rev_in_west" aria-pressed="true">西路倒库</button>
+            <button data-sim-mode="rev_in_south">南巷倒库</button>
+            <button data-sim-mode="drive_out_e">左拐出南巷</button>
+            <button data-sim-mode="drive_out_w">右拐上西路</button>
+            <button data-sim-mode="nose_in">对比·车头扎进</button>
+            <button data-sim-mode="rev_out">对比·朝里倒出</button>
+          </div>
+          <div class="accordBar">
+            <button id="simPlay" class="simPlayBtn" aria-label="播放或暂停"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg></button>
+            <div class="simScrubWrap">
+              <input type="range" id="simScrub" min="0" max="1000" step="1" value="0" aria-label="模拟进度">
+              <div class="simScrubTrack"><i id="simScrubFill"></i></div>
+            </div>
+            <button id="simSpeed" class="simSpeedBtn" title="倍速">1×</button>
+            <i class="sep"></i>
+            <div class="accordCams">
+              <button data-sim-cam="overhead" aria-pressed="true">俯瞰</button>
+              <button data-sim-cam="follow">跟车</button>
+              <button data-sim-cam="driver">主驾</button>
+              <button data-sim-cam="doorway">门洞</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Single Clean 5-Tab Bottom Bar -->
+        <nav class="mainTabs glass" id="mainTabs" aria-label="主功能切换">
+          <button data-tab="exterior" aria-pressed="true">
+            <svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg><span>外观</span>
+          </button>
+          <button data-tab="interior_3d" aria-pressed="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-enter"/></svg><span>室内</span>
+          </button>
+          <button data-tab="vr_pano" aria-pressed="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-vr"/></svg><span>全景</span>
+          </button>
+          <button data-tab="dollhouse" aria-pressed="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-dollhouse"/></svg><span>剖切</span>
+          </button>
+          <button data-tab="accord" aria-pressed="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-car"/></svg><span>雅阁</span>
+          </button>
+        </nav>
+      </section>
+    </div>
+
+    <!-- Clean restore pill shown only in Pure/Hidden UI mode -->
+    <button id="restoreUi" class="glass restoreBtn" hidden>显示控制栏</button>
+
+    <!-- Minimal Loading Card -->
+    <section id="load" class="glass" aria-live="polite">
+      <div id="loadText">正在载入 3D 实模…</div>
+      <progress id="loadBar" max="1" value="0"></progress>
+      <div id="retry" hidden><button id="reload">重新加载</button></div>
+    </section>
+
+    <div id="toast" role="status" class="glass" hidden></div>
+  </main>
+</body>
+</html>
