@@ -7,18 +7,17 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>黄家山五层现代宅 · 3D 实景与雅阁出入库模拟</title>
   <link rel="icon" href="./villa.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=20261228v7">
   <script type="importmap">
     {"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/addons/"}}
   </script>
   <script src="./vendor/gsap/gsap.min.js" defer></script>
-  <script src="./app.js" type="module"></script>
+  <script src="./app.js?v=20261228v7" type="module"></script>
 </head>
 <body data-mode="model3d">
   <svg id="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></symbol>
     <symbol id="i-enter" viewBox="0 0 24 24"><path d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5"/><path d="M3 12h12m-4-4 4 4-4 4"/></symbol>
-    <symbol id="i-vr" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><path d="M3.5 9h17M3.5 15h17"/></symbol>
     <symbol id="i-dollhouse" viewBox="0 0 24 24"><path d="M3 10.5 12 4l9 6.5V20H3z"/><path d="M9 20v-7h6v7M3 13h18"/></symbol>
     <symbol id="i-car" viewBox="0 0 24 24"><path d="M3 14.5v-2.2a2 2 0 0 1 .9-1.7L6.2 8.2A2.5 2.5 0 0 1 8.2 7h7.6a2.5 2.5 0 0 1 2 1.2l2.3 2.4a2 2 0 0 1 .9 1.7v2.2a1.5 1.5 0 0 1-1.5 1.5H19m-14 0h-.5A1.5 1.5 0 0 1 3 14.5Z"/><circle cx="7.2" cy="16.2" r="2.1"/><circle cx="16.8" cy="16.2" r="2.1"/><path d="M5 11.2h14"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M6.5 4.8a1 1 0 0 1 1.55-.89l12 7.25a1 1 0 0 1 0 1.68l-12 7.25a1 1 0 0 1-1.55-.89z" fill="currentColor" stroke="none"/></symbol>
@@ -86,10 +85,13 @@
           <button id="orbit" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-orbit"/></svg>环绕</button>
         </div>
 
-        <!-- Context 2: 3D Interior stations (including 1F Garage & new 3F Bathroom) -->
+        <!-- Context 2: 3D Interior stations (including 1F Garage, 2F West/East/Lobby & 3F Bathroom) -->
         <div class="subTray glass" id="subInterior" hidden>
           <button data-station="1f_garage">1F 车库</button>
           <button data-station="2f_terrace">2F 露台</button>
+          <button data-station="2f_west">2F 西户</button>
+          <button data-station="2f_east">2F 东户</button>
+          <button data-station="2f_lobby">2F 梯厅</button>
           <button data-station="3f_living">3F 客厅</button>
           <button data-station="3f_bar">3F 吧台</button>
           <button data-station="3f_dining">3F 餐厅</button>
@@ -97,16 +99,10 @@
           <button data-station="4f_mezzanine">4F 回廊</button>
         </div>
 
-        <!-- Context 3: 360 VR Panorama stations -->
-        <div class="subTray glass" id="subVr" hidden>
-          <button data-vr="3f_living">3F 挑空客厅</button>
-          <button data-vr="3f_bar">橡木吧台</button>
-          <button data-vr="3f_dining">3F 全景餐厅</button>
-        </div>
-
-        <!-- Context 4: Dollhouse cutaway hint -->
-        <div class="subTray glass subHintOnly" id="subDollhouse" hidden>
-          <span>拖动 360° 俯瞰剖切 · 点击房间地面光环直接飞入</span>
+        <!-- Context 3: Dollhouse cutaway floor selector (2F Twin-Apt vs 3F Atrium) -->
+        <div class="subTray glass" id="subDollhouse" hidden>
+          <button data-cut="2f" aria-pressed="false">2F 剖切 · 东西两户</button>
+          <button data-cut="3f" aria-pressed="true">3F 剖切 · 挑空客餐</button>
         </div>
 
         <!-- Context 5: 1:1 Honda Accord Driving Simulator -->
@@ -141,16 +137,13 @@
           </div>
         </div>
 
-        <!-- Single Clean 5-Tab Bottom Bar -->
+        <!-- Single Clean 4-Tab Bottom Bar -->
         <nav class="mainTabs glass" id="mainTabs" aria-label="主功能切换">
           <button data-tab="exterior" aria-pressed="true">
             <svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg><span>外观</span>
           </button>
           <button data-tab="interior_3d" aria-pressed="false">
             <svg class="icon" aria-hidden="true"><use href="#i-enter"/></svg><span>室内</span>
-          </button>
-          <button data-tab="vr_pano" aria-pressed="false">
-            <svg class="icon" aria-hidden="true"><use href="#i-vr"/></svg><span>全景</span>
           </button>
           <button data-tab="dollhouse" aria-pressed="false">
             <svg class="icon" aria-hidden="true"><use href="#i-dollhouse"/></svg><span>剖切</span>

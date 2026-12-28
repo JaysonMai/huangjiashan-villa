@@ -15,6 +15,7 @@ let reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
 let activeTab = 'exterior'; // 'exterior' | 'interior_3d' | 'vr_pano' | 'dollhouse' | 'accord'
 let viewMode3d = 'exterior';
 let station3d = null;
+let cutFloor = '3f';
 let preset = 'sw';
 let orbit = false;
 let night = false;
@@ -27,6 +28,9 @@ let toastTimer = 0;
 const STATION_LABELS = {
   '1f_garage': '1F 西南车库 · 缓坡与视野',
   '2f_terrace': '2F 94㎡ 分户大露台',
+  '2f_west': '2F 西户 · 两房一厅（原图布局）',
+  '2f_east': '2F 东户 · 阳光客厅与东向主卧',
+  '2f_lobby': '2F 公共梯厅 · 电梯与北侧入户',
   '3f_living': '3F 中空挑高客厅',
   '3f_bar': '客餐交界 · 橡木吧台',
   '3f_dining': '3F 全景餐厅',
@@ -76,13 +80,12 @@ function syncUI() {
   }
   $('#subExterior').hidden = activeTab !== 'exterior';
   $('#subInterior').hidden = activeTab !== 'interior_3d';
-  $('#subVr').hidden = activeTab !== 'vr_pano';
   $('#subDollhouse').hidden = activeTab !== 'dollhouse';
   $('#subAccord').hidden = activeTab !== 'accord';
 
   for (const btn of all('[data-preset]')) pressed(btn, btn.dataset.preset === preset);
   for (const btn of all('[data-station]')) pressed(btn, btn.dataset.station === station3d);
-  for (const btn of all('[data-vr]')) pressed(btn, btn.dataset.vr === station3d);
+  for (const btn of all('[data-cut]')) pressed(btn, btn.dataset.cut === cutFloor);
 
   pressed($('#orbit'), orbit);
   pressed($('#flyTour'), flyTourActive);
@@ -95,11 +98,8 @@ function syncUI() {
   } else if (activeTab === 'interior_3d' && station3d) {
     txt.textContent = STATION_LABELS[station3d] || '室内真 3D 漫游';
     pill.hidden = false;
-  } else if (activeTab === 'vr_pano') {
-    txt.textContent = (STATION_LABELS[station3d] || '3F 室内') + ' · 360°实景';
-    pill.hidden = false;
   } else if (activeTab === 'dollhouse') {
-    txt.textContent = '3F / 2F 玩偶屋剖切视图';
+    txt.textContent = cutFloor === '2f' ? '2F 剖切 · 东西两套两房一厅 + 梯井' : '3F 剖切 · 挑空客厅与全景餐厅';
     pill.hidden = false;
   } else {
     pill.hidden = true;
@@ -166,7 +166,6 @@ async function bootModel() {
       onViewModeChange(m) {
         viewMode3d = m;
         if (m === 'interior_3d') showTip('拖动环视 · 点击地面光环自由走动', 3200);
-        else if (m === 'vr_pano') showTip('360° 照片级实景 · 拖动环视或点悬浮箭头换房', 3200);
         syncUI();
       },
       onStationChange(st) {
@@ -230,13 +229,19 @@ for (const btn of all('[data-tab]')) {
     if (tab === 'exterior') {
       if (!accordActive) model.flyOutside('sw');
     } else if (tab === 'interior_3d') {
-      if (viewMode3d === 'vr_pano') model.exitVRTo3D();
-      else if (viewMode3d !== 'interior_3d') model.flyToStation(station3d || '3f_living');
-    } else if (tab === 'vr_pano') {
-      model.enterVRPano(station3d);
+      if (viewMode3d !== 'interior_3d') model.flyToStation(station3d || '3f_living');
     } else if (tab === 'dollhouse') {
-      model.toggleDollhouse(true);
+      model.toggleDollhouse(true, cutFloor);
     }
+  };
+}
+
+// Dollhouse floor switcher (2F vs 3F cutaway)
+for (const btn of all('[data-cut]')) {
+  btn.onclick = () => {
+    cutFloor = btn.dataset.cut;
+    model?.toggleDollhouse(true, cutFloor);
+    syncUI();
   };
 }
 
@@ -252,12 +257,9 @@ for (const btn of all('[data-preset]')) {
   };
 }
 
-// Interior & VR station selectors
+// Interior station selectors
 for (const btn of all('[data-station]')) {
   btn.onclick = () => model?.flyToStation(btn.dataset.station);
-}
-for (const btn of all('[data-vr]')) {
-  btn.onclick = () => model?.enterVRPano(btn.dataset.vr);
 }
 
 // Accord simulator controls

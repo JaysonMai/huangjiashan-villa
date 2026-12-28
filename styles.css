@@ -197,10 +197,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent-hi);
   background: rgba(216, 172, 119, .28); color: var(--accent-hi); font-weight: 600;
 }
 
-/* Main 5-Tab Navigation Bar */
+/* Main 4-Tab Navigation Bar */
 .mainTabs {
-  display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px;
-  padding: 4px; border-radius: 99px; width: min(460px, 100%);
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px;
+  padding: 4px; border-radius: 99px; width: min(380px, 100%);
   background: rgba(11, 14, 20, .82); border-color: rgba(255, 255, 255, .18);
 }
 .mainTabs button {

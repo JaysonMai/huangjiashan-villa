@@ -4,8 +4,8 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createAccordSimulator } from './accord_sim.js';
 
-const MODEL_URL = './assets/models/huangjiashan_walkthrough.glb';
-const COORDS_URL = './assets/models/walkthrough_coords.json';
+const MODEL_URL = './assets/models/huangjiashan_walkthrough.glb?v=20261228v7';
+const COORDS_URL = './assets/models/walkthrough_coords.json?v=20261228v7';
 const DRACO_PATH = './vendor/three/addons/libs/draco/gltf/';
 const { degToRad, radToDeg, lerp, clamp } = THREE.MathUtils;
 
@@ -33,7 +33,7 @@ function paintedMap(w, h, paint, repeat = true) {
   return map;
 }
 
-function buildRuntimeTextures() {
+function buildRuntimeTextures(onTexLoaded = null) {
   const reflections = paintedMap(512, 256, ctx => {
     const sky = ctx.createLinearGradient(0, 0, 0, 256);
     for (const [p, color] of [[0, '#5a7aa0'], [.47, '#eef6ff'], [.51, '#84745d'], [1, '#181a20']]) {
@@ -48,20 +48,21 @@ function buildRuntimeTextures() {
   }, false);
   reflections.mapping = THREE.EquirectangularReflectionMapping;
 
-  const wallStone = paintedMap(256, 128, (ctx, w, h) => {
-    ctx.fillStyle = '#d9dbdf';
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 900; i++) {
-      const x = (i * 73) % w, y = (i * 41) % h;
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(95,99,105,.16)' : 'rgba(255,255,255,.22)';
-      ctx.fillRect(x, y, 2, 2);
-    }
-    ctx.strokeStyle = 'rgba(130,134,140,.52)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(1, 1, w - 2, h / 2 - 1);
-    ctx.strokeRect(w / 2, h / 2, w / 2, h / 2 - 1);
-    ctx.strokeRect(0, h / 2, w / 2, h / 2 - 1);
-  });
+  const texLoader = new THREE.TextureLoader();
+  const loadTileTex = (url, isColor = true) => {
+    const t = texLoader.load(url, () => {
+      t.needsUpdate = true;
+      onTexLoaded?.();
+    });
+    t.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    return t;
+  };
+  // Exact 1:1 38V00 300x600mm warm sesame-beige ceramic tile (2 cols x 4 rows = 1.20m x 1.20m staggered running bond)
+  const wallStone = loadTileTex('./assets/textures/tile_38v00_600x300.jpg?v=38v00', true);
+  const wallStoneBump = loadTileTex('./assets/textures/tile_38v00_bump.png?v=38v00', false);
+  const wallStoneRough = loadTileTex('./assets/textures/tile_38v00_rough.png?v=38v00', false);
 
   const roofTile = paintedMap(128, 128, (ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, w, 0);
@@ -151,7 +152,7 @@ function buildRuntimeTextures() {
     }
   });
 
-  return { reflections, wallStone, roofTile, ivoryTile, calacatta, neroMarble, riftOak, travertine, asphaltTex };
+  return { reflections, wallStone, wallStoneBump, wallStoneRough, roofTile, ivoryTile, calacatta, neroMarble, riftOak, travertine, asphaltTex };
 }
 
 // World-space box projection UVs for procedural maps so joints stay true-to-scale with zero seams.
@@ -270,7 +271,7 @@ export function createModel({
   controls.rotateSpeed = 0.68;
   controls.enabled = false;
 
-  const texLib = buildRuntimeTextures();
+  const texLib = buildRuntimeTextures(() => schedule());
   const manager = new THREE.LoadingManager();
   const gltfLoader = new GLTFLoader(manager);
   const dracoLoader = new DRACOLoader();
@@ -284,6 +285,7 @@ export function createModel({
   let frame = 0, lastTime = 0, lastHeading = null;
   let preset = 'sw', night = false;
   let viewMode = 'exterior'; // 'exterior' | 'interior_3d' | 'vr_pano' | 'dollhouse'
+  let dollhouseFloor = '3f'; // '2f' | '3f'
   let currentStation = null;
   let tourPlaying = false;
 
@@ -400,10 +402,15 @@ export function createModel({
         return [cx, cz];
       }
     }
-    if (currentStation === '2f_terrace' || Math.abs(fp.eye.y - coords.eye_heights['2F']) < 1.2) {
-      // 2F open garden terrace bounds in Three.js (full 93.9sqm rectangular deck)
-      const cx = clamp(nextX, -7.25, 6.75);
-      const cz = clamp(nextZ, 2.55, 7.90);
+    if (currentStation === '2f_terrace' || ['2f_west', '2f_east', '2f_lobby'].includes(currentStation) || Math.abs(fp.eye.y - coords.eye_heights['2F']) < 1.2) {
+      if (currentStation === '2f_terrace') {
+        const cx = clamp(nextX, -7.25, 6.75);
+        const cz = clamp(nextZ, 2.55, 7.90);
+        return [cx, cz];
+      }
+      // 2F interior twin apartments + elevator lobby (Three.js X: -7.20..6.85, Z: -7.25..1.45)
+      const cx = clamp(nextX, -7.20, 6.85);
+      const cz = clamp(nextZ, -7.25, 1.45);
       return [cx, cz];
     }
     if (Math.abs(fp.eye.y - coords.eye_heights['4F']) < 1.2) {
@@ -629,8 +636,28 @@ export function createModel({
     schedule();
   }
 
+  function syncDollhouseCaps() {
+    const isDh = viewMode === 'dollhouse';
+    const is2fCut = isDh && dollhouseFloor === '2f';
+    if (groups.GRP_Dollhouse_Cap) groups.GRP_Dollhouse_Cap.visible = !isDh;
+    if (groups.GRP_F3_Exterior) groups.GRP_F3_Exterior.visible = !is2fCut;
+    if (groups.GRP_F3_Interior) groups.GRP_F3_Interior.visible = !is2fCut;
+    if (groups.GRP_EntryGlass_Atrium) groups.GRP_EntryGlass_Atrium.visible = !is2fCut;
+    if (groups.GRP_EntryGlass_Dining) groups.GRP_EntryGlass_Dining.visible = !is2fCut;
+    if (groups.GRP_F2_Ceilings) groups.GRP_F2_Ceilings.visible = !is2fCut;
+    for (const r of floorRings) {
+      const fl = coords?.stations?.[r.id]?.floor;
+      if (is2fCut) r.mesh.visible = (fl === '2F' || fl === '1F');
+      else if (isDh) r.mesh.visible = (fl === '3F' || fl === '4F' || r.id === '2f_terrace');
+      else r.mesh.visible = true;
+    }
+  }
+
   function setViewModeInternal(nextMode) {
-    if (viewMode === nextMode) return;
+    if (viewMode === nextMode) {
+      syncDollhouseCaps();
+      return;
+    }
     viewMode = nextMode;
     const indoorBoost = (nextMode === 'interior_3d' || nextMode === 'dollhouse') ? 1 : 0;
     window.gsap.to(lightState, {
@@ -638,9 +665,7 @@ export function createModel({
       onUpdate() { illuminate?.(lightState.mix, lightState.indoor); schedule(); },
     });
     ringGroup.visible = (nextMode === 'interior_3d' || nextMode === 'dollhouse');
-    if (groups.GRP_Dollhouse_Cap) {
-      groups.GRP_Dollhouse_Cap.visible = (nextMode !== 'dollhouse');
-    }
+    syncDollhouseCaps();
     if (nextMode !== 'vr_pano') {
       vrRequestId++;
       vrFadeTween?.kill();
@@ -808,6 +833,14 @@ export function createModel({
         targetLook.clone(),
       ];
       dur = 2.5;
+    } else if (wasOutside && ['2f_west', '2f_east', '2f_lobby'].includes(stationId)) {
+      const gateX = stationId === '2f_east' ? 4.8 : -2.2;
+      points = [
+        new THREE.Vector3(gateX, 5.8, 5.2),
+        targetEye.clone(),
+      ];
+      lookPoints = [targetEye.clone(), targetLook.clone()];
+      dur = 1.8;
     } else if (wasOutside && stationId === '2f_terrace') {
       points = coords.fly_paths.terrace_entry.map(p => new THREE.Vector3(...p));
       lookPoints = [targetEye.clone(), targetLook.clone(), targetLook.clone()];
@@ -1012,7 +1045,7 @@ export function createModel({
     setViewModeInternal('interior_3d');
   }
 
-  function toggleDollhouse(force) {
+  function toggleDollhouse(force, floor = null) {
     if (!loaded || !coords) return;
     killFlights();
     const enable = typeof force === 'boolean' ? force : viewMode !== 'dollhouse';
@@ -1020,19 +1053,23 @@ export function createModel({
       flyOutside('sw');
       return;
     }
+    if (floor === '2f' || floor === '3f') dollhouseFloor = floor;
     if (rootGroup) rootGroup.visible = true;
     if (turntable) turntable.visible = true;
     setViewModeInternal('dollhouse');
     onPresetChange?.(preset = null);
 
-    const dhPos = new THREE.Vector3(...coords.dollhouse_view.pos);
-    const dhTarget = new THREE.Vector3(...coords.dollhouse_view.target);
+    const viewSpec = (dollhouseFloor === '2f' && coords.dollhouse_2f_view)
+      ? coords.dollhouse_2f_view
+      : coords.dollhouse_view;
+    const dhPos = new THREE.Vector3(...viewSpec.pos);
+    const dhTarget = new THREE.Vector3(...viewSpec.target);
     flyCurve({
-      points: [dhPos], lookPoints: [dhTarget], duration: 1.35, endFov: 36,
+      points: [dhPos], lookPoints: [dhTarget], duration: 1.2, endFov: 38,
       onDone() {
         controls.target.copy(dhTarget);
         camera.position.copy(dhPos);
-        controls.minDistance = 0.45 * unit;
+        controls.minDistance = 0.42 * unit;
         controls.enabled = visible();
         controls.update();
       },
@@ -1441,10 +1478,17 @@ export function createModel({
       obj.receiveShadow = !isGlass && !/LED/i.test(mname);
 
       if (mname === 'MAT_EXT_WallStone') {
-        applyBoxUVs(obj.geometry, 0.6, 0.3);
+        // 1024x1024 map = 1.20m x 1.20m = 2 cols x 4 staggered rows -> EXACT 600mm wide x 300mm tall per tile!
+        applyBoxUVs(obj.geometry, 1.20, 1.20);
         mat.map = texLib.wallStone;
+        mat.bumpMap = texLib.wallStoneBump;
+        mat.bumpScale = 0.008;
+        mat.roughnessMap = texLib.wallStoneRough;
         mat.color.setHex(0xffffff);
-        mat.roughness = 0.80;
+        mat.roughness = 0.96; // multiplied by roughnessMap: 0.28..0.38 glossy ceramic tile face, 0.88 matte grout!
+        mat.metalness = 0.04;
+        mat.envMap = texLib.reflections;
+        mat.envMapIntensity = 0.46;
         mat.side = THREE.DoubleSide;
       } else if (mname === 'MAT_EXT_RoofTile') {
         applyBoxUVs(obj.geometry, 0.45, 0.45);
@@ -1490,6 +1534,11 @@ export function createModel({
         mat.color.setHex(0xffe7c4);
         mat.emissive = new THREE.Color(0xffca82);
         mat.emissiveIntensity = 1.6;
+        ledMats.push(mat);
+      } else if (mname === 'MAT_F2I_LED_3500K') {
+        mat.color.setHex(0xfff0d6);
+        mat.emissive = new THREE.Color(0xffebc7);
+        mat.emissiveIntensity = 2.0;
         ledMats.push(mat);
       } else if (mname === 'MAT_GAR_LED_4000K') {
         mat.color.setHex(0xf6fbff);
@@ -1569,8 +1618,10 @@ export function createModel({
     // Warm interior lights + crisp neutral-white 1F SW garage ceiling light
     const garLightPos = coords?.stations?.['1f_garage']?.light_pos || [-5.85, 3.6, 5.1];
     const indoorLights = [
-      { pos: [-1.1, 13.4, 0.2], color: 0xfff1dc, base: 20, boost: 44, dist: 18 }, // Living Atrium + 4F Mezzanine
-      { pos: [4.2,  10.6, -0.4], color: 0xffecd2, base: 18, boost: 40, dist: 16 }, // Bar + Dining + Kitchen
+      { pos: [-1.1, 13.4, 0.2], color: 0xfff1dc, base: 20, boost: 44, dist: 18 }, // 3F Living Atrium + 4F Mezzanine
+      { pos: [4.2,  10.6, -0.4], color: 0xffecd2, base: 18, boost: 40, dist: 16 }, // 3F Bar + Dining + Kitchen
+      { pos: [-2.4,  6.7, -1.2], color: 0xfff4e6, base: 7, boost: 15, dist: 14 }, // 2F West Unit + Stair/Lift Lobby
+      { pos: [4.4,   6.7, -1.5], color: 0xfff4e6, base: 7, boost: 15, dist: 14 }, // 2F East Unit (Swapped Living & Bed)
       { pos: garLightPos, color: 0xf6faff, base: 10, boost: 28, dist: 12 },       // 1F SW Garage interior LED bay
     ].map(spec => {
       const l = new THREE.PointLight(spec.color, spec.base, spec.dist, 1.4);
@@ -1651,9 +1702,9 @@ export function createModel({
     rootGroup.updateMatrixWorld(true);
 
     for (const name of [
-      'GRP_Exterior_Base', 'GRP_Dollhouse_Cap', 'GRP_EntryGlass_Atrium',
+      'GRP_Exterior_Base', 'GRP_F3_Exterior', 'GRP_Dollhouse_Cap', 'GRP_EntryGlass_Atrium',
       'GRP_EntryGlass_Dining', 'GRP_EntryShutter_SW', 'GRP_F1_Garage',
-      'GRP_F2_Terrace', 'GRP_F3_Interior', 'GRP_Site_Road',
+      'GRP_F2_Terrace', 'GRP_F2_Interior', 'GRP_F2_Ceilings', 'GRP_F3_Interior', 'GRP_Site_Road',
     ]) {
       groups[name] = rootGroup.getObjectByName(name) || null;
     }
@@ -1662,6 +1713,7 @@ export function createModel({
     scene.add(rootGroup);
 
     const bounds = new THREE.Box3().setFromObject(groups.GRP_Exterior_Base || rootGroup);
+    if (groups.GRP_F3_Exterior) bounds.expandByObject(groups.GRP_F3_Exterior);
     if (groups.GRP_Dollhouse_Cap) bounds.expandByObject(groups.GRP_Dollhouse_Cap);
     const size = bounds.getSize(new THREE.Vector3());
     unit = size.y;
