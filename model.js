@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { createAccordSimulator } from './accord_sim.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js?v=20261231v20';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js?v=20261231v20';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js?v=20261231v20';
+import { createAccordSimulator } from './accord_sim.js?v=20261231v20';
 
-const MODEL_URL = './assets/models/huangjiashan_walkthrough.glb?v=20261228v7';
-const COORDS_URL = './assets/models/walkthrough_coords.json?v=20261228v7';
+const MODEL_URL = './assets/models/huangjiashan_walkthrough.glb?v=20261231v20';
+const COORDS_URL = './assets/models/walkthrough_coords.json?v=20261231v20';
 const DRACO_PATH = './vendor/three/addons/libs/draco/gltf/';
 const { degToRad, radToDeg, lerp, clamp } = THREE.MathUtils;
 
@@ -15,9 +15,10 @@ const EXTERIOR_VIEWS = {
   aerial:  { heading: -25, elevation: 48, distance: 3.30, aim: [0, .40, 0] },
   se:      { heading:  42, elevation: 14, distance: 3.00, aim: [.04, .36, 0] },
   terrace: { heading:  12, elevation: 22, distance: 1.65, aim: [.05, .24, .32] },
+  hotwater: { heading: -27, elevation: 26, distance: 4.6, aim: [2.30, 15.55, 2.28] },
 };
 
-const PANO_STATIONS = ['3f_living', '3f_bar', '3f_dining'];
+const THIRD_FLOOR_STATIONS = ['3f_living', '3f_bar', '3f_dining', '3f_bath'];
 
 function paintedMap(w, h, paint, repeat = true) {
   const canvas = document.createElement('canvas');
@@ -60,9 +61,9 @@ function buildRuntimeTextures(onTexLoaded = null) {
     return t;
   };
   // Exact 1:1 38V00 300x600mm warm sesame-beige ceramic tile (2 cols x 4 rows = 1.20m x 1.20m staggered running bond)
-  const wallStone = loadTileTex('./assets/textures/tile_38v00_600x300.jpg?v=38v00', true);
-  const wallStoneBump = loadTileTex('./assets/textures/tile_38v00_bump.png?v=38v00', false);
-  const wallStoneRough = loadTileTex('./assets/textures/tile_38v00_rough.png?v=38v00', false);
+  const wallStone = loadTileTex('./assets/textures/tile_38v00_600x300.jpg?v=20261231v20', true);
+  const wallStoneBump = loadTileTex('./assets/textures/tile_38v00_bump.png?v=20261231v20', false);
+  const wallStoneRough = loadTileTex('./assets/textures/tile_38v00_rough.png?v=20261231v20', false);
 
   const roofTile = paintedMap(128, 128, (ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, w, 0);
@@ -152,7 +153,25 @@ function buildRuntimeTextures(onTexLoaded = null) {
     }
   });
 
-  return { reflections, wallStone, wallStoneBump, wallStoneRough, roofTile, ivoryTile, calacatta, neroMarble, riftOak, travertine, asphaltTex };
+  const solar = paintedMap(256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#98aabd';
+    ctx.fillRect(0, 0, w, h);
+    const cell = ctx.createLinearGradient(0, 0, w, h);
+    cell.addColorStop(0, '#06112d');
+    cell.addColorStop(.52, '#173967');
+    cell.addColorStop(1, '#071a3b');
+    ctx.fillStyle = cell;
+    ctx.beginPath();
+    ctx.moveTo(12, 2);
+    for (const [x, y] of [[244,2],[254,12],[254,244],[244,254],[12,254],[2,244],[2,12]]) ctx.lineTo(x,y);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(180,208,238,.36)';
+    for (let y = 8; y < h; y += 6) ctx.fillRect(4, y, 248, 1);
+    ctx.fillStyle = '#bdcddd';
+    for (const x of [42, 127, 212]) ctx.fillRect(x, 0, 2, h);
+  });
+
+  return { solar, reflections, wallStone, wallStoneBump, wallStoneRough, roofTile, ivoryTile, calacatta, neroMarble, riftOak, travertine, asphaltTex };
 }
 
 // World-space box projection UVs for procedural maps so joints stay true-to-scale with zero seams.
@@ -242,7 +261,7 @@ function angleDiff(a, b) {
 
 export function createModel({
   container, onLoad, onReady, onError, onOrientation, onOrbitChange,
-  onPresetChange, onViewModeChange, onStationChange, onTourStatus,
+  onPresetChange, onViewModeChange, onStationChange, onTourStatus, onCctvPick, onCctvViewChange,
   onHotspotCinema, onAccordStatus, reducedMotion,
 }) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -274,17 +293,18 @@ export function createModel({
   const texLib = buildRuntimeTextures(() => schedule());
   const manager = new THREE.LoadingManager();
   const gltfLoader = new GLTFLoader(manager);
-  const dracoLoader = new DRACOLoader();
+  manager.setURLModifier(url => url.startsWith(DRACO_PATH) ? url + '?v=20261231v20' : url);
+  const dracoLoader = new DRACOLoader(manager);
+  dracoLoader.setWorkerLimit(window.innerWidth < 800 ? 2 : 4);
   dracoLoader.setDecoderPath(DRACO_PATH);
   gltfLoader.setDRACOLoader(dracoLoader);
-  const texLoader = new THREE.TextureLoader();
 
   // Runtime scene state
   let active = false, disposed = false, failed = false, loaded = false, firstFrame = true;
   let width = 0, height = 0, fit = 1, unit = 19.95;
   let frame = 0, lastTime = 0, lastHeading = null;
   let preset = 'sw', night = false;
-  let viewMode = 'exterior'; // 'exterior' | 'interior_3d' | 'vr_pano' | 'dollhouse'
+  let viewMode = 'exterior'; // 'exterior' | 'interior_3d' | 'dollhouse' | 'cctv_fpv'
   let dollhouseFloor = '3f'; // '2f' | '3f'
   let currentStation = null;
   let tourPlaying = false;
@@ -295,11 +315,12 @@ export function createModel({
   let entryGlass = { atrium: null, dining: null };
   let allGlassMats = [];
   let ledMats = [];
+  const fixtureMats = new Set();
   let illuminate = null;
   let accordSim = null;
 
   // GSAP tweens
-  let flight = null, lightingTween = null, vrFadeTween = null, tourTl = null;
+  let flight = null, lightingTween = null, tourTl = null;
   const lightState = { mix: 0, indoor: 0 };
 
   // First-person damped look + mobile two-finger pinch state
@@ -323,28 +344,20 @@ export function createModel({
   const floorRings = [];
   let hoveredRing = null;
 
-  // 360 VR Panorama sphere (compass-locked: Blender North +Y -> Three.js -Z via rotation.y = -PI/2)
-  const vrGeo = new THREE.SphereGeometry(42, 64, 32);
-  vrGeo.scale(-1, 1, 1);
-  const vrMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff, transparent: true, opacity: 0,
-    depthTest: false, depthWrite: false, toneMapped: false,
-  });
-  const vrMesh = new THREE.Mesh(vrGeo, vrMat);
-  vrMesh.rotation.y = -Math.PI / 2;
-  vrMesh.renderOrder = 999;
-  vrMesh.visible = false;
-  scene.add(vrMesh);
-  const panoCache = new Map();
-  let vrRequestId = 0;
-
-  // Projected DOM pins (exterior direct-entry hotspots & in-VR station arrows)
+  // Projected DOM pins (exterior direct-entry hotspots, optional CCTV overlay badges)
   let extPins = [];
-  let vrPins = [];
+  let cctvPins = [];
+  let cctvOverlay = false;
+  let camerasVisible = true, hotwaterVisible = true;
+  let currentCctvId = null, cctvPatrolTimer = null;
+  const inCctv = () => viewMode === 'cctv_fpv';
+  const getCctvViews = () => coords?.cctv_views || [];
+  const currentCam = () => getCctvViews().find(cam => cam.id === currentCctvId);
+  const aim = { yaw: 0, pitch: 0, zoom: 1, targetZoom: 1 };
   let ringTooltip = null;
 
   const visible = () => active && !document.hidden && !disposed && !failed;
-  const isFirstPerson = () => viewMode === 'interior_3d' || viewMode === 'vr_pano';
+  const isFirstPerson = () => inCctv() || viewMode === 'interior_3d';
 
   function schedule() {
     if (visible() && loaded && !frame) frame = requestAnimationFrame(render);
@@ -382,9 +395,10 @@ export function createModel({
         ? 1.0
         : clamp(1 - (dGar - 1.8) / 4.2, 0, 1);
       const sy = lerp(1.0, 0.02, openAmt);
-      const topY = 3.48; // exact local Blender Z=3.48 -> Three.js Y=3.48 inside rootGroup
+      const topY = garSt.shutter_top_y - coords.three_offset[1];
       shutterGrp.scale.set(1, sy, 1);
       shutterGrp.position.set(0, topY * (1 - sy), 0);
+      if (shutterGrp.visible !== (openAmt < 0.96)) renderer.shadowMap.needsUpdate = true;
       shutterGrp.visible = openAmt < 0.96;
     }
   }
@@ -396,7 +410,7 @@ export function createModel({
       if (wz) {
         const cx = clamp(nextX, wz.minX, wz.maxX);
         const cz = clamp(nextZ, wz.minZ, wz.maxZ);
-        // Smoothly adjust eye elevation as user walks up/down the 1.40m indoor transition ramp
+        // Smoothly adjust eye elevation as user walks up/down the 1.15m indoor transition ramp
         const t = clamp((wz.rampStartZ - cz) / Math.max(0.01, wz.rampStartZ - wz.rampEndZ), 0, 1);
         fp.eye.y = lerp(wz.lowEyeY, wz.flatEyeY, t);
         return [cx, cz];
@@ -461,8 +475,8 @@ export function createModel({
     if (Math.abs(cx - fp.eye.x) > 1e-5 || Math.abs(cz - fp.eye.z) > 1e-5) {
       fp.eye.x = cx;
       fp.eye.z = cz;
-      // Track nearest named station silently for smart 360 VR button context
-      const nearest = nearestPanoStation(fp.eye);
+      // Track nearest named station silently for the station bar
+      const nearest = nearestStation3F(fp.eye);
       if (nearest && nearest !== currentStation && Math.abs(fp.eye.y - coords.eye_heights['3F']) < 1.2) {
         currentStation = nearest;
         onStationChange?.(currentStation);
@@ -472,10 +486,10 @@ export function createModel({
     return false;
   }
 
-  function nearestPanoStation(pos) {
+  function nearestStation3F(pos) {
     if (!coords) return '3f_living';
     let best = '3f_living', bestD = Infinity;
-    for (const id of PANO_STATIONS) {
+    for (const id of THIRD_FLOOR_STATIONS) {
       const e = coords.stations[id].eye;
       const d = Math.hypot(pos.x - e[0], pos.z - e[2]);
       if (d < bestD) { bestD = d; best = id; }
@@ -484,7 +498,8 @@ export function createModel({
   }
 
   function projectScreenPins() {
-    const showExt = viewMode === 'exterior' && !tourPlaying && !flight && !accordSim?.isActive();
+    const showExt = viewMode === 'exterior' && !tourPlaying && !flight && !accordSim?.isActive() &&
+      !cctvOverlay && controls.target.y < 15 + coords.three_offset[1];
     for (const p of extPins) {
       if (!showExt) { p.button.hidden = true; continue; }
       p.point.copy(p.anchor).project(camera);
@@ -496,19 +511,16 @@ export function createModel({
       p.button.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;
     }
 
-    const showVr = viewMode === 'vr_pano' && vrMat.opacity > 0.7 && !flight;
-    for (const p of vrPins) {
-      if (!showVr || p.id === currentStation) { p.button.hidden = true; continue; }
-      // Place pin along true 3D vector from current station eye to target station eye
-      const curEye = new THREE.Vector3(...coords.stations[currentStation].eye);
-      const tgtEye = new THREE.Vector3(...coords.stations[p.id].eye);
-      const dir = tgtEye.sub(curEye).normalize();
-      const worldPt = camera.position.clone().addScaledVector(dir, 8).add(new THREE.Vector3(0, -0.35, 0));
-      p.point.copy(worldPt).project(camera);
+    const is2fCut = viewMode === 'dollhouse' && dollhouseFloor === '2f';
+    const showCctv = cctvOverlay && !isFirstPerson() && !tourPlaying && !accordSim?.isActive();
+    for (const p of cctvPins) {
+      if (!showCctv || (is2fCut && p.upper) || (viewMode === 'dollhouse' && p.id === 'C10')) { p.button.hidden = true; continue; }
+      p.point.copy(p.anchor).project(camera);
       const x = (1 + p.point.x) * width / 2;
       const y = (1 - p.point.y) * height / 2;
-      p.button.hidden = p.point.z < -1 || p.point.z > 1 || x < 40 || x > width - 40 || y < 80 || y > height - 120;
+      p.button.hidden = p.point.z < -1 || p.point.z > 1 || x < 18 || x > width - 18 || y < 56 || y > height - 86;
       if (p.button.hidden) continue;
+      p.button.classList.toggle('pin-left', x > width * 0.62);
       p.button.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`;
     }
 
@@ -537,7 +549,9 @@ export function createModel({
       const simRunning = accordSim?.update(dt);
       if (simRunning) keepAlive = true;
 
-      if (isFirstPerson()) {
+      if (inCctv()) {
+        if (!flight && updateCctvAim(dt)) keepAlive = true;
+      } else if (isFirstPerson()) {
         if (!flight && !tourPlaying) {
           const moved = updateWASD(dt);
           if (moved) keepAlive = true;
@@ -557,7 +571,6 @@ export function createModel({
           const dir = yawPitchToDir(fp.yaw, fp.pitch);
           camera.lookAt(fp.eye.x + dir.x, fp.eye.y + dir.y, fp.eye.z + dir.z);
         }
-        vrMesh.position.copy(camera.position);
       } else {
         if (!flight && !tourPlaying && (!accordSim?.isActive() || accordSim.isOrbitAllowed())) {
           const changed = controls.update(dt);
@@ -601,7 +614,6 @@ export function createModel({
     flight?.paused(!visible());
     tourTl?.paused(!visible());
     lightingTween?.paused(!visible());
-    vrFadeTween?.paused(!visible());
     if (visible()) {
       schedule();
     } else {
@@ -623,6 +635,7 @@ export function createModel({
     width = w;
     height = h;
     camera.aspect = width / height;
+    if (inCctv() && !flight) camera.fov = cctvFov(currentCam(), aim.zoom);
     camera.updateProjectionMatrix();
     const newFit = Math.max(1, 0.82 / camera.aspect);
     if (loaded && !isFirstPerson() && !flight && !tourPlaying) {
@@ -630,6 +643,7 @@ export function createModel({
     }
     fit = newFit;
     controls.maxDistance = 130 * fit;
+    accordSim?.resize();
     const ratio = Math.min(window.devicePixelRatio, 2, Math.sqrt(2800000 / (width * height)));
     renderer.setDrawingBufferSize(width, height, ratio);
     canvas.style.width = canvas.style.height = '100%';
@@ -645,6 +659,17 @@ export function createModel({
     if (groups.GRP_EntryGlass_Atrium) groups.GRP_EntryGlass_Atrium.visible = !is2fCut;
     if (groups.GRP_EntryGlass_Dining) groups.GRP_EntryGlass_Dining.visible = !is2fCut;
     if (groups.GRP_F2_Ceilings) groups.GRP_F2_Ceilings.visible = !is2fCut;
+    if (groups.GRP_CCTV_Cameras) groups.GRP_CCTV_Cameras.visible = camerasVisible || inCctv();
+    if (groups.GRP_CCTV_Cameras_Upper) groups.GRP_CCTV_Cameras_Upper.visible = (camerasVisible || inCctv()) && !isDh;
+    if (groups.GRP_Lighting_F3) groups.GRP_Lighting_F3.visible = !is2fCut;
+    if (groups.GRP_Lighting_Upper) groups.GRP_Lighting_Upper.visible = !isDh;
+    if (groups.GRP_Hotwater_F5) groups.GRP_Hotwater_F5.visible = hotwaterVisible && !isDh;
+    if (groups.GRP_Hotwater_F2) groups.GRP_Hotwater_F2.visible = hotwaterVisible;
+    renderer.shadowMap.needsUpdate = true;
+    if (groups.GRP_F2_Interior) groups.GRP_F2_Interior.visible = true;
+    const showFov = cctvOverlay && !inCctv() && !accordSim?.isActive();
+    if (groups.GRP_CCTV_FOV) groups.GRP_CCTV_FOV.visible = showFov;
+    if (groups.GRP_CCTV_FOV_Upper) groups.GRP_CCTV_FOV_Upper.visible = showFov && !isDh;
     for (const r of floorRings) {
       const fl = coords?.stations?.[r.id]?.floor;
       if (is2fCut) r.mesh.visible = (fl === '2F' || fl === '1F');
@@ -658,27 +683,23 @@ export function createModel({
       syncDollhouseCaps();
       return;
     }
+    const leavingCctv = inCctv();
     viewMode = nextMode;
+    if (leavingCctv) {
+      clearInterval(cctvPatrolTimer);
+      cctvPatrolTimer = currentCctvId = null;
+      activePointers.clear();
+      fp.dragging = false;
+      emitCctv();
+    }
+    window.gsap.killTweensOf(lightState, 'indoor');
     const indoorBoost = (nextMode === 'interior_3d' || nextMode === 'dollhouse') ? 1 : 0;
-    window.gsap.to(lightState, {
+    if (!inCctv()) window.gsap.to(lightState, {
       indoor: indoorBoost, duration: 0.6, ease: 'sine.inOut',
       onUpdate() { illuminate?.(lightState.mix, lightState.indoor); schedule(); },
     });
     ringGroup.visible = (nextMode === 'interior_3d' || nextMode === 'dollhouse');
     syncDollhouseCaps();
-    if (nextMode !== 'vr_pano') {
-      vrRequestId++;
-      vrFadeTween?.kill();
-      if (vrMesh.visible) {
-        if (rootGroup) rootGroup.visible = true;
-        if (turntable) turntable.visible = true;
-        vrFadeTween = window.gsap.to(vrMat, {
-          opacity: 0, duration: reducedMotion() ? 0 : 0.42, ease: 'power2.out',
-          onUpdate: schedule,
-          onComplete() { vrMesh.visible = false; vrFadeTween = null; },
-        });
-      }
-    }
     if (nextMode === 'exterior' || nextMode === 'dollhouse') {
       controls.enabled = visible() && loaded && !flight && !tourPlaying;
     } else {
@@ -694,7 +715,7 @@ export function createModel({
     flight?.kill();
     flight = null;
     if (tourPlaying) stopFlyTour(true);
-    if (accordSim?.isActive()) accordSim.close();
+    accordSim?.close();
   }
 
   function openAccordSim(modeId = 'rev_in_west') {
@@ -706,7 +727,7 @@ export function createModel({
     currentStation = null;
     onStationChange?.(null);
     onPresetChange?.(preset = null);
-    accordSim.open(modeId).catch(err => console.error('Accord sim open failed:', err));
+    return accordSim.open(modeId);
   }
 
   function closeAccordSim(silent = false) {
@@ -787,7 +808,7 @@ export function createModel({
   }
 
   // Fly smoothly from ANY state into a named interior/terrace station!
-  function flyToStation(stationId, { autoVr = false } = {}) {
+  function flyToStation(stationId) {
     if (!loaded || !coords?.stations[stationId]) return;
     killFlights();
     const st = coords.stations[stationId];
@@ -798,10 +819,6 @@ export function createModel({
     // Restore dollhouse cap cleanly if diving from dollhouse cutaway
     if (viewMode === 'dollhouse' && groups.GRP_Dollhouse_Cap) {
       groups.GRP_Dollhouse_Cap.visible = true;
-    }
-    if (viewMode === 'vr_pano') {
-      // Fade VR out cleanly first before flying in 3D
-      setViewModeInternal('interior_3d');
     }
     onPresetChange?.(preset = null);
 
@@ -911,138 +928,8 @@ export function createModel({
         fp.yaw = fp.targetYaw = yp.yaw;
         fp.pitch = fp.targetPitch = yp.pitch;
         fp.fov = fp.targetFov = 58;
-        if (autoVr && st.pano) enterVRPano(stationId);
       },
     });
-  }
-
-  function loadPanoTexture(url) {
-    const resolved = url.startsWith('/') ? '.' + url : url;
-    if (panoCache.has(resolved)) return panoCache.get(resolved);
-    const p = new Promise((resolve, reject) => {
-      texLoader.load(resolved, tex => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.minFilter = THREE.LinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        tex.generateMipmaps = false;
-        resolve(tex);
-      }, undefined, reject);
-    });
-    panoCache.set(resolved, p);
-    return p;
-  }
-
-  function enterVRPano(requestedStation) {
-    if (!loaded || !coords) return;
-    killFlights();
-    const targetId = PANO_STATIONS.includes(requestedStation)
-      ? requestedStation
-      : (PANO_STATIONS.includes(currentStation) ? currentStation : nearestPanoStation(fp.eye));
-
-    // If we are still outside, smoothly fly inside FIRST and crossfade into VR upon arrival!
-    if (viewMode === 'exterior' || viewMode === 'dollhouse') {
-      flyToStation(targetId, { autoVr: true });
-      return;
-    }
-
-    const st = coords.stations[targetId];
-    const req = ++vrRequestId;
-    const eyeVec = new THREE.Vector3(...st.eye);
-    const lookVec = new THREE.Vector3(...st.look);
-    const samePanoSpot = PANO_STATIONS.includes(currentStation) && currentStation === targetId && viewMode === 'interior_3d';
-    const alreadyThere = fp.eye.distanceTo(eyeVec) < 0.25 && viewMode === 'vr_pano';
-
-    // Preload other panos silently in background for instant jumps
-    for (const other of PANO_STATIONS) {
-      if (other !== targetId) loadPanoTexture(coords.stations[other].pano).catch(() => {});
-    }
-
-    const applySphere = tex => {
-      if (disposed || req !== vrRequestId) return;
-      // Preserve exact horizontal yaw when toggling 3D<->VR at the same 3F spot (clamping extreme pitch);
-      // otherwise aim cleanly at the station's hero architectural vista!
-      const heroYP = lookToYawPitch(eyeVec, lookVec);
-      const nextYaw = samePanoSpot ? fp.targetYaw : heroYP.yaw;
-      const nextPitch = samePanoSpot ? clamp(fp.targetPitch, degToRad(-18), degToRad(18)) : heroYP.pitch;
-      fp.eye.copy(eyeVec);
-      fp.yaw = fp.targetYaw = nextYaw;
-      fp.pitch = fp.targetPitch = nextPitch;
-      fp.fov = fp.targetFov = 62;
-      camera.fov = 62;
-      camera.updateProjectionMatrix();
-      camera.position.copy(eyeVec);
-      const d = yawPitchToDir(nextYaw, nextPitch);
-      camera.lookAt(eyeVec.x + d.x, eyeVec.y + d.y, eyeVec.z + d.z);
-      vrMesh.position.copy(eyeVec);
-      currentStation = targetId;
-      onStationChange?.(currentStation);
-
-      if (viewMode === 'vr_pano' && vrMat.map && vrMat.opacity > 0.5) {
-        // Swap target panorama immediately on Frame 1 with a crisp subtle zoom-in settle (zero stale-frame lag)
-        vrFadeTween?.kill();
-        vrMat.map = tex;
-        vrMat.opacity = 1;
-        vrMat.needsUpdate = true;
-        fp.fov = 68;
-        fp.targetFov = 62;
-        camera.fov = 68;
-        camera.updateProjectionMatrix();
-        vrFadeTween = window.gsap.to(fp, {
-          fov: 62, duration: reducedMotion() ? 0 : 0.45, ease: 'power2.out',
-          onUpdate() {
-            camera.fov = fp.fov;
-            camera.updateProjectionMatrix();
-            schedule();
-          },
-          onComplete() { vrFadeTween = null; schedule(); },
-        });
-      } else {
-        vrMat.map = tex;
-        vrMat.needsUpdate = true;
-        vrMesh.visible = true;
-        setViewModeInternal('vr_pano');
-        vrFadeTween?.kill();
-        vrFadeTween = window.gsap.to(vrMat, {
-          opacity: 1, duration: reducedMotion() ? 0 : 0.55, ease: 'power2.inOut',
-          onUpdate: schedule,
-          onComplete() {
-            if (viewMode === 'vr_pano') {
-              if (rootGroup) rootGroup.visible = false;
-              if (turntable) turntable.visible = false;
-            }
-            vrFadeTween = null;
-          },
-        });
-      }
-      schedule();
-    };
-
-    const startTransition = tex => {
-      if (disposed || req !== vrRequestId) return;
-      if (!alreadyThere && fp.eye.distanceTo(eyeVec) > 0.25 && viewMode === 'interior_3d') {
-        // Glide eye smoothly to exact pano station center preserving look direction!
-        const keepDir = yawPitchToDir(fp.targetYaw, fp.targetPitch);
-        const startLook = fp.eye.clone().addScaledVector(keepDir, 6);
-        const endLook = eyeVec.clone().addScaledVector(keepDir, 6);
-        flyCurve({
-          points: [eyeVec], lookPoints: [endLook], duration: 0.65, endFov: fp.targetFov,
-          onDone() { applySphere(tex); },
-        });
-      } else {
-        applySphere(tex);
-      }
-    };
-
-    loadPanoTexture(st.pano).then(startTransition).catch(err => {
-      console.error('VR pano load failed:', err);
-    });
-  }
-
-  function exitVRTo3D() {
-    if (viewMode !== 'vr_pano') return;
-    if (rootGroup) rootGroup.visible = true;
-    if (turntable) turntable.visible = true;
-    setViewModeInternal('interior_3d');
   }
 
   function toggleDollhouse(force, floor = null) {
@@ -1076,16 +963,24 @@ export function createModel({
     });
   }
 
+  function exteriorPose(id) {
+    const view = EXTERIOR_VIEWS[id] || EXTERIOR_VIEWS.sw;
+    const roof = id === 'hotwater';
+    const extTarget = new THREE.Vector3(...view.aim);
+    if (roof) extTarget.add(rootGroup.position);
+    else extTarget.multiplyScalar(unit);
+    const extPos = new THREE.Vector3()
+      .setFromSphericalCoords(view.distance * (roof ? 1 : unit) * fit, degToRad(90 - view.elevation), degToRad(view.heading))
+      .add(extTarget);
+    return { extTarget, extPos, minDistance: roof ? 1.25 : (id === 'terrace' ? .95 : .58) * unit, fov: roof ? 52 : 34 };
+  }
+
   function flyOutside(targetPreset = 'sw') {
     if (!loaded || !coords) return;
     killFlights();
-    const wasIndoor = isFirstPerson();
+    const wasIndoor = isFirstPerson() && !inCctv();
     const prevStation = currentStation;
-    const view = EXTERIOR_VIEWS[targetPreset] || EXTERIOR_VIEWS.sw;
-    const extTarget = new THREE.Vector3(...view.aim).multiplyScalar(unit);
-    const extPos = new THREE.Vector3()
-      .setFromSphericalCoords(view.distance * unit * fit, degToRad(90 - view.elevation), degToRad(view.heading))
-      .add(extTarget);
+    const { extTarget, extPos, minDistance, fov } = exteriorPose(targetPreset);
 
     if (rootGroup) rootGroup.visible = true;
     if (turntable) turntable.visible = true;
@@ -1096,7 +991,10 @@ export function createModel({
 
     let pts = [extPos];
     let looks = [extTarget];
-    if (wasIndoor && prevStation === '1f_garage') {
+    if (targetPreset === 'hotwater') {
+      pts = [extTarget.clone().add(new THREE.Vector3(-6, 8, 6)), extPos];
+      looks = [extTarget, extTarget];
+    } else if (wasIndoor && prevStation === '1f_garage') {
       pts = [
         new THREE.Vector3(...coords.fly_paths.garage_entry[1]),
         new THREE.Vector3(...coords.fly_paths.garage_entry[0]),
@@ -1120,9 +1018,9 @@ export function createModel({
     }
 
     flyCurve({
-      points: pts, lookPoints: looks, duration: wasIndoor && prevStation !== '2f_terrace' ? 2.1 : 1.25, endFov: 34,
+      points: pts, lookPoints: looks, duration: wasIndoor && prevStation !== '2f_terrace' ? 2.1 : 1.25, endFov: fov,
       onDone() {
-        controls.minDistance = (targetPreset === 'terrace' ? 0.95 : 0.58) * unit;
+        controls.minDistance = minDistance;
         controls.target.copy(extTarget);
         camera.position.copy(extPos);
         controls.enabled = visible();
@@ -1138,8 +1036,6 @@ export function createModel({
     if (rootGroup) rootGroup.visible = true;
     if (turntable) turntable.visible = true;
     if (groups.GRP_Dollhouse_Cap) groups.GRP_Dollhouse_Cap.visible = true;
-    vrMesh.visible = false;
-    vrMat.opacity = 0;
 
     const steps = coords.fly_paths.one_take_tour;
     tourPlaying = true;
@@ -1238,6 +1134,7 @@ export function createModel({
 
   function resetNorth() {
     if (!loaded) return;
+    if (inCctv()) return resetCctvAim();
     if (isFirstPerson()) {
       fp.targetYaw = 0;
       fp.targetPitch = 0;
@@ -1274,7 +1171,7 @@ export function createModel({
     if (disposed) return;
     active = enabled;
     if (active) resize();
-    if (!active && tourPlaying) stopFlyTour(true);
+    if (!active) keys.clear();
     syncActivity();
   }
 
@@ -1282,6 +1179,8 @@ export function createModel({
   function onPointerDown(e) {
     if (!visible() || !loaded) return;
     if (tourPlaying) stopFlyTour();
+    if (inCctv()) toggleCctvPatrol(false);
+    if (flight && (inCctv() || !isFirstPerson())) return;
     if (flight) { flight.kill(); flight = null; }
     if (!isFirstPerson()) return;
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1311,7 +1210,8 @@ export function createModel({
         const [a, b] = [...activePointers.values()];
         const dist = Math.hypot(a.x - b.x, a.y - b.y);
         if (lastPinchDist > 0) {
-          fp.targetFov = clamp(fp.targetFov - (dist - lastPinchDist) * 0.12, 40, 76);
+          if (inCctv()) aim.targetZoom = clamp(aim.targetZoom * dist / lastPinchDist, 1, 2.5);
+          else fp.targetFov = clamp(fp.targetFov - (dist - lastPinchDist) * 0.12, 40, 76);
           schedule();
         }
         lastPinchDist = dist;
@@ -1325,6 +1225,13 @@ export function createModel({
       if (Math.hypot(dx, dy) > 2) fp.moved = true;
       fp.lastX = e.clientX;
       fp.lastY = e.clientY;
+      if (inCctv()) {
+        const limit = (v, center, degrees) => center + clamp(v - center, -degToRad(degrees), degToRad(degrees));
+        fp.targetYaw = limit(fp.targetYaw + dx * .0044 / aim.zoom, aim.yaw, 42);
+        fp.targetPitch = limit(fp.targetPitch + dy * .0038 / aim.zoom, aim.pitch, 28);
+        schedule();
+        return;
+      }
       // Natural Matterport drag direction
       fp.targetYaw += dx * 0.0044;
       fp.targetPitch = clamp(fp.targetPitch + dy * 0.0038, degToRad(-70), degToRad(70));
@@ -1351,6 +1258,11 @@ export function createModel({
   function onPointerUp(e) {
     activePointers.delete(e.pointerId);
     if (activePointers.size < 2) lastPinchDist = 0;
+    if (inCctv() && activePointers.size === 1) {
+      const [p] = activePointers.values();
+      Object.assign(fp, { dragging: true, lastX: p.x, lastY: p.y });
+      return;
+    }
     if (fp.dragging) {
       fp.dragging = false;
       canvas.releasePointerCapture?.(e.pointerId);
@@ -1374,6 +1286,12 @@ export function createModel({
     if (tourPlaying) stopFlyTour();
     if (!isFirstPerson()) return;
     e.preventDefault();
+    if (inCctv()) {
+      toggleCctvPatrol(false);
+      if (!flight) aim.targetZoom = clamp(aim.targetZoom - Math.sign(e.deltaY) * .15, 1, 2.5);
+      schedule();
+      return;
+    }
     fp.targetFov = clamp(fp.targetFov + Math.sign(e.deltaY) * 3.2, 42, 74);
     schedule();
   }
@@ -1382,9 +1300,6 @@ export function createModel({
     if (!visible() || !loaded) return;
     const k = e.key.toLowerCase();
     if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
-      if (viewMode === 'vr_pano') {
-        exitVRTo3D();
-      }
       if (viewMode === 'interior_3d') {
         if (tourPlaying) stopFlyTour();
         keys.add(k);
@@ -1454,16 +1369,230 @@ export function createModel({
       return { button: btn, anchor: sp.pos, point: new THREE.Vector3() };
     });
 
-    vrPins = PANO_STATIONS.map(id => {
+    cctvPins = (coords.cctv_pins || []).map(sp => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'vrJump glass';
+      btn.className = 'pin pin-cctv' + (sp.rack ? ' pin-cctv-rack' : (sp.pub ? ' pin-cctv-pub' : ''));
       btn.hidden = true;
-      btn.innerHTML = '<span class="vrDot"></span><span>前往 ' + coords.stations[id].label + '</span>';
-      btn.onclick = () => enterVRPano(id);
+      btn.title = `${sp.label} · ${sp.desc}`;
+      btn.setAttribute('aria-label', sp.label);
+      btn.innerHTML = '<span class="pin-dot"></span><span class="pin-label"></span>';
+      btn.lastElementChild.textContent = sp.label;
+      btn.onclick = () => {
+        if (sp.id === 'P01') flyToP01Overview();
+        else if (sp.rack) onCctvPick?.(sp);
+        else enterCctvView(sp.id);
+      };
       pinLayer.append(btn);
-      return { id, button: btn, point: new THREE.Vector3() };
+      return { ...sp, button: btn, anchor: new THREE.Vector3(...sp.pos), point: new THREE.Vector3() };
     });
+  }
+
+  function cctvFov(cam, zoom = 1) {
+    const baseFov = clamp(radToDeg(2 * Math.atan(Math.tan(degToRad(cam.h_fov) * .5) / Math.max(.55, camera.aspect))), 42, 76);
+    return radToDeg(2 * Math.atan(Math.tan(degToRad(baseFov) / 2) / zoom));
+  }
+
+  function emitCctv() {
+    const views = getCctvViews();
+    const cam = currentCam();
+    onCctvViewChange?.({
+      active: inCctv(), cam: cam || null, index: views.indexOf(cam), total: views.length,
+      zoom: cam ? aim.zoom : 1, patrol: cctvPatrolTimer !== null,
+      offCenter: !!cam && (fp.yaw !== aim.yaw || fp.pitch !== aim.pitch || aim.zoom !== 1),
+    });
+  }
+
+  function updateCctvAim(dt) {
+    const k = 1 - Math.exp(-14 * dt);
+    const damp = (a, b) => Math.abs(a - b) < .0001 ? b : lerp(a, b, k);
+    const yaw = damp(fp.yaw, fp.targetYaw), pitch = damp(fp.pitch, fp.targetPitch);
+    const zoom = damp(aim.zoom, aim.targetZoom);
+    if (yaw === fp.yaw && pitch === fp.pitch && zoom === aim.zoom) return false;
+    fp.yaw = yaw;
+    fp.pitch = pitch;
+    aim.zoom = zoom;
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
+    camera.fov = cctvFov(currentCam(), zoom);
+    camera.updateProjectionMatrix();
+    emitCctv();
+    return true;
+  }
+
+  // Intersect the horizontal segment with the building footprint using slab intervals.
+  function crossesCore(a, b) {
+    let lo = 0, hi = 1;
+    for (const [axis, extent] of [['x', 8.2], ['z', 8.6]]) {
+      const delta = b[axis] - a[axis];
+      if (Math.abs(delta) < 1e-6) {
+        if (Math.abs(a[axis]) >= extent) return false;
+        continue;
+      }
+      const t1 = (-extent - a[axis]) / delta, t2 = (extent - a[axis]) / delta;
+      lo = Math.max(lo, Math.min(t1, t2));
+      hi = Math.min(hi, Math.max(t1, t2));
+    }
+    return lo < hi;
+  }
+
+  function cctvRoute(start, end, prev, cam) {
+    const mid = start.clone().lerp(end, .5);
+    if (!prev || prev.indoor || cam.indoor) {
+      mid.y += .42;
+      return { points: [start, mid, end], duration: prev ? 1.1 : 1.32, ease: 'power3.inOut' };
+    }
+    const a = Math.atan2(start.x, start.z);
+    const delta = angleDiff(a, Math.atan2(end.x, end.z));
+    // Both east-wall mounts sit inside the conservative footprint despite facing the same street.
+    const atMount = start.distanceTo(new THREE.Vector3(...prev.eye)) < .01;
+    const east = atMount && [prev.id, cam.id].every(id => ['C04', 'C11'].includes(id)) && start.x >= 7.4;
+    if (east || (Math.abs(delta) <= degToRad(36) && !crossesCore(start, end))) {
+      if (east) mid.x += 1.65;
+      else mid.addScaledVector(new THREE.Vector3(mid.x, 0, mid.z).normalize(), 1.3);
+      mid.y += .35;
+      return { points: [start, mid, end], duration: .95, ease: 'power2.inOut' };
+    }
+    const points = [start];
+    const span = Math.abs(delta) / Math.PI;
+    for (const t of [.27, .73]) {
+      const angle = a + delta * t;
+      const y = lerp(start.y, end.y, t) + .85;
+      const point = new THREE.Vector3(15.5 * Math.sin(angle), y, 15.5 * Math.cos(angle));
+      // Leave the mount along its exposed face before turning around a corner.
+      const mount = t < .5 ? (atMount ? prev : {}) : cam;
+      if (mount.id === 'C04' || mount.id === 'C11') point.x = Math.max(point.x, 9.6);
+      if (mount.id === 'C06') point.z = Math.min(point.z, -9.8);
+      if (mount.id === 'C01') point.z = Math.max(point.z, 9.8);
+      if (mount.id === 'C02') point.x = Math.min(point.x, -9.6);
+      if (mount.id === 'C10') point.y = Math.max(point.y, 19.5);
+      points.push(point);
+    }
+    points.push(end);
+    return { points, duration: 1.25 + .4 * span, ease: 'power2.inOut' };
+  }
+
+  function flyToCctv(camId) {
+    const cam = getCctvViews().find(c => c.id === camId);
+    if (!loaded || !cam) return;
+    if (currentCctvId === camId) return resetCctvAim();
+    const prev = currentCam();
+    if (tourPlaying) stopFlyTour();
+    killFlights();
+    const start = camera.position.clone(), rotation = camera.quaternion.clone();
+    const startFov = camera.fov, indoor = lightState.indoor;
+    const eye = new THREE.Vector3(...cam.eye), look = new THREE.Vector3(...cam.look);
+    const route = cctvRoute(start, eye, prev, cam);
+    const curve = new THREE.CatmullRomCurve3(route.points);
+    const target = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(eye, look, camera.up));
+    currentCctvId = camId;
+    currentStation = null;
+    onStationChange?.(null);
+    activePointers.clear();
+    fp.dragging = false;
+    keys.clear();
+    Object.assign(aim, lookToYawPitch(eye, look), { zoom: 1, targetZoom: 1 });
+    fp.yaw = fp.targetYaw = aim.yaw;
+    fp.pitch = fp.targetPitch = aim.pitch;
+    fp.eye.copy(eye);
+    setViewModeInternal('cctv_fpv');
+    emitCctv();
+    const state = { t: 0 };
+    function applyPose(t) {
+      curve.getPointAt(t, camera.position);
+      camera.quaternion.slerpQuaternions(rotation, target, t);
+      camera.fov = lerp(startFov, cctvFov(cam), t);
+      camera.updateProjectionMatrix();
+      const value = lerp(indoor, Number(cam.indoor), t);
+      if (lightState.indoor !== value) {
+        lightState.indoor = value;
+        illuminate?.(lightState.mix, value);
+      }
+      schedule();
+    }
+    function finish() {
+      flight = null;
+      applyPose(1);
+      camera.position.copy(eye);
+      camera.lookAt(look);
+    }
+    if (reducedMotion() || !visible()) return finish();
+    flight = window.gsap.to(state, {
+      t: 1, duration: route.duration, ease: route.ease,
+      onUpdate: () => applyPose(state.t), onComplete: finish,
+    });
+  }
+
+  function toggleCctvPatrol(force) {
+    const enable = force ?? (cctvPatrolTimer === null);
+    if (!inCctv() || enable === (cctvPatrolTimer !== null)) return;
+    if (enable) {
+      cctvPatrolTimer = setInterval(() => {
+        if (visible()) stepCctv(1, true);
+      }, 4200);
+    } else {
+      clearInterval(cctvPatrolTimer);
+      cctvPatrolTimer = null;
+    }
+    emitCctv();
+  }
+
+  function enterCctvView(camId = getCctvViews()[0]?.id) {
+    toggleCctvPatrol(false);
+    flyToCctv(camId);
+  }
+
+  function stepCctv(delta, automatic = false) {
+    const views = getCctvViews();
+    if (!views.length) return;
+    if (!automatic) toggleCctvPatrol(false);
+    flyToCctv(views[(views.indexOf(currentCam()) + delta % views.length + views.length) % views.length].id);
+  }
+
+  function resetCctvAim() {
+    if (!inCctv()) return;
+    toggleCctvPatrol(false);
+    fp.targetYaw = aim.yaw;
+    fp.targetPitch = aim.pitch;
+    aim.targetZoom = 1;
+    schedule();
+  }
+
+  function exitCctvToOverview() {
+    setCctvOverlay(true);
+    flyOutside('sw');
+  }
+
+  function flyToP01Overview() {
+    const pin = coords?.cctv_pins.find(p => p.id === 'P01');
+    if (!loaded || !pin) return;
+    killFlights();
+    setCctvOverlay(true);
+    setViewModeInternal('exterior');
+    onPresetChange?.(preset = null);
+    const focus = new THREE.Vector3(...pin.pos);
+    const pos = focus.clone().add(new THREE.Vector3(-4, 2.2, 5).multiplyScalar(fit));
+    flyCurve({ points: [pos], lookPoints: [focus], duration: 1.24, endFov: 46,
+      onDone() {
+        controls.target.copy(focus);
+        controls.minDistance = 1.5;
+        controls.enabled = visible();
+        controls.update();
+        onCctvPick?.(pin);
+      },
+    });
+  }
+
+  function setCctvOverlay(enabled) {
+    camerasVisible = !!enabled;
+    cctvOverlay = !!enabled;
+    syncDollhouseCaps();
+    schedule();
+  }
+
+  function setHotwater(enabled) {
+    hotwaterVisible = !!enabled;
+    syncDollhouseCaps();
+    schedule();
   }
 
   function enhanceMaterials(root) {
@@ -1473,11 +1602,31 @@ export function createModel({
       const mname = mat?.name || '';
       const isGlass = /Glass/i.test(mname);
       const isDrape = /Drape/i.test(mname);
+      const isCctvFov = /MAT_CCTV_FOV/i.test(mname);
 
-      obj.castShadow = !isGlass && !isDrape && !/LED/i.test(mname);
-      obj.receiveShadow = !isGlass && !/LED/i.test(mname);
+      obj.castShadow = !isGlass && !isDrape && !isCctvFov && !/LED/i.test(mname);
+      obj.receiveShadow = !isGlass && !isCctvFov && !/LED/i.test(mname);
 
-      if (mname === 'MAT_EXT_WallStone') {
+      if (mname === 'MAT_CCTV_Solar') {
+        applyBoxUVs(obj.geometry, .062, .062);
+        mat.color.setHex(0xffffff);
+        Object.assign(mat, { map: texLib.solar, roughness: .19, metalness: .36,
+          envMap: texLib.reflections, envMapIntensity: .58 });
+      } else if (mname === 'MAT_CCTV_Alloy') {
+        mat.color.setHex(0xc6cdd4);
+        Object.assign(mat, { metalness: .74, roughness: .42, envMap: texLib.reflections, envMapIntensity: .86 });
+      } else if (mname === 'MAT_CCTV_Beam') {
+        obj.castShadow = obj.receiveShadow = false;
+        mat.color.setHex(0xff9a3b);
+        mat.emissive.setHex(0xff480c);
+        Object.assign(mat, { transparent: true, opacity: .62, depthWrite: false, side: THREE.DoubleSide, emissiveIntensity: 2.2 });
+      } else if (isCctvFov) {
+        mat.transparent = true;
+        mat.opacity = mname === 'MAT_CCTV_FOV_Pub' ? 0.22 : 0.16;
+        mat.depthWrite = false;
+        mat.side = THREE.DoubleSide;
+        mat.roughness = 0.2;
+      } else if (mname === 'MAT_EXT_WallStone') {
         // 1024x1024 map = 1.20m x 1.20m = 2 cols x 4 staggered rows -> EXACT 600mm wide x 300mm tall per tile!
         applyBoxUVs(obj.geometry, 1.20, 1.20);
         mat.map = texLib.wallStone;
@@ -1530,6 +1679,13 @@ export function createModel({
         mat.color.setHex(0xffffff);
         mat.roughness = 0.72;
         mat.side = THREE.DoubleSide;
+      } else if (mname.startsWith('MAT_LIGHT_LED')) {
+        mat.emissive.setHex(
+          mname === 'MAT_LIGHT_LED_EXIT' ? 0x24ee6a
+            : (mname === 'MAT_LIGHT_LED_NEUTRAL' ? 0xffe4ba : 0xffb76b),
+        );
+        mat.emissiveIntensity = 0;
+        fixtureMats.add(mat);
       } else if (mname === 'MAT_INT_LED_3000K') {
         mat.color.setHex(0xffe7c4);
         mat.emissive = new THREE.Color(0xffca82);
@@ -1566,6 +1722,9 @@ export function createModel({
         mat.envMapIntensity = 1.15;
         mat.roughness = 0.08;
         mat.metalness = 0.14;
+        mat.userData.baseColor = mat.color.clone();
+        mat.userData.isWindowGlass = mname === 'MAT_EXT_GlassClear' || mname === 'MAT_F2I_Glass'
+          || mname === 'MAT_ENTRY_GlassAtrium' || mname === 'MAT_ENTRY_GlassDining';
         mat.emissive = new THREE.Color(0xffbe76);
         mat.emissiveIntensity = 0;
         if (mname === 'MAT_ENTRY_GlassAtrium') {
@@ -1630,9 +1789,14 @@ export function createModel({
       return { light: l, ...spec };
     });
 
-    const exteriorAccents = [[-8.4, 3.3, -0.6], [-5.7, 14.0, 3.0], [4.5, 14.0, 3.0]].map(pos => {
-      const l = new THREE.PointLight(0xffba70, 0, 4.8);
-      l.position.set(...pos);
+    // Pool nearby sources into five short-range lights. Every LED lens
+    // still emits, without a per-fragment loop over hundreds of lamps.
+    const exteriorAccents = [
+      [-.55, 2.88, 6.85, 5.2], [11.32, 4.22, -.36, 4.2], [8.40, 7.48, 10.62, 5.5],
+      [1.05, 15.22, 1.18, 3.0], [3.20, 16.55, 3.55, 2.6],
+    ].map(([x,y,z,range]) => {
+      const l = new THREE.PointLight(0xffba70, 0, range);
+      l.position.set(x,y,z).add(rootGroup.position);
       scene.add(l);
       return l;
     });
@@ -1652,14 +1816,18 @@ export function createModel({
         const targetInt = lerp(item.base, item.boost, Math.max(indoorMix, nightMix * 0.85));
         item.light.intensity = targetInt;
       }
-      for (const l of exteriorAccents) l.intensity = 2.8 * nightMix;
+      for (const l of exteriorAccents) l.intensity = 3.8 * nightMix;
+      for (const m of fixtureMats) m.emissiveIntensity = 5.2 * nightMix;
       for (const m of ledMats) m.emissiveIntensity = lerp(1.5, 2.8, Math.max(nightMix, indoorMix * 0.6));
       for (const gm of allGlassMats) {
         if (gm === entryGlass.atrium || gm === entryGlass.dining) {
           gm.emissiveIntensity = nightMix * (1 - indoorMix) * 0.45;
-        } else {
-          gm.color.setHex(0x9cb8cc).lerp(amber, nightMix * 0.7);
+        } else if (gm.userData.isWindowGlass) {
+          gm.color.copy(gm.userData.baseColor).lerp(amber, nightMix * 0.7);
           gm.emissiveIntensity = nightMix * 0.65;
+        } else {
+          gm.color.copy(gm.userData.baseColor);
+          gm.emissiveIntensity = 0;
         }
       }
     };
@@ -1705,11 +1873,14 @@ export function createModel({
       'GRP_Exterior_Base', 'GRP_F3_Exterior', 'GRP_Dollhouse_Cap', 'GRP_EntryGlass_Atrium',
       'GRP_EntryGlass_Dining', 'GRP_EntryShutter_SW', 'GRP_F1_Garage',
       'GRP_F2_Terrace', 'GRP_F2_Interior', 'GRP_F2_Ceilings', 'GRP_F3_Interior', 'GRP_Site_Road',
+      'GRP_CCTV_Cameras', 'GRP_CCTV_Cameras_Upper', 'GRP_CCTV_FOV', 'GRP_CCTV_FOV_Upper',
+      'GRP_Lighting_Lower', 'GRP_Lighting_F3', 'GRP_Lighting_Upper', 'GRP_Hotwater_F2', 'GRP_Hotwater_F5',
     ]) {
       groups[name] = rootGroup.getObjectByName(name) || null;
     }
 
     enhanceMaterials(rootGroup);
+    syncDollhouseCaps();
     scene.add(rootGroup);
 
     const bounds = new THREE.Box3().setFromObject(groups.GRP_Exterior_Base || rootGroup);
@@ -1724,12 +1895,28 @@ export function createModel({
 
     buildFloorRings();
     buildInteractivePins(bounds);
+    // A shallow cutaway keeps the car visible through the entire parking
+    // manoeuvre. Normal exterior and driver views keep the full building.
+    const garageCut = [new THREE.Plane(new THREE.Vector3(0,-1,0), 1.92 + coords.three_offset[1])];
+    const noCut = [];
+    let simWasActive = false;
     accordSim = createAccordSimulator({
       scene,
       camera,
       controls,
       envMap: texLib.reflections,
-      onStatus: onAccordStatus,
+      onStatus(status) {
+        const clip = status.active && status.camMode === 'overhead' ? garageCut : noCut;
+        if (renderer.clippingPlanes !== clip) {
+          renderer.clippingPlanes = clip;
+          renderer.shadowMap.needsUpdate = true;
+        }
+        if (Boolean(status.active) !== simWasActive) {
+          simWasActive = Boolean(status.active);
+          syncDollhouseCaps();
+        }
+        onAccordStatus?.(status);
+      },
       schedule,
     });
 
@@ -1737,12 +1924,10 @@ export function createModel({
     renderer.shadowMap.needsUpdate = true;
 
     // Place initial hero exterior camera immediately without animation lag
-    const view = EXTERIOR_VIEWS[preset] || EXTERIOR_VIEWS.sw;
-    const extTarget = new THREE.Vector3(...view.aim).multiplyScalar(unit);
-    const extPos = new THREE.Vector3()
-      .setFromSphericalCoords(view.distance * unit * fit, degToRad(90 - view.elevation), degToRad(view.heading))
-      .add(extTarget);
-    controls.minDistance = 0.58 * unit;
+    const { extTarget, extPos, minDistance, fov } = exteriorPose(preset);
+    controls.minDistance = minDistance;
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
     controls.target.copy(extTarget);
     camera.position.copy(extPos);
     camera.lookAt(extTarget);
@@ -1755,13 +1940,15 @@ export function createModel({
 
   function dispose() {
     disposed = true;
+    clearInterval(cctvPatrolTimer);
+    cctvPatrolTimer = null;
+    window.gsap.killTweensOf(lightState);
     manager.abort();
     dracoLoader.dispose();
     cancelAnimationFrame(frame);
     flight?.kill();
     tourTl?.kill();
     lightingTween?.kill();
-    vrFadeTween?.kill();
     observer.disconnect();
     document.removeEventListener('visibilitychange', syncActivity);
     canvas.removeEventListener('webglcontextlost', contextLost);
@@ -1775,7 +1962,6 @@ export function createModel({
     controls.dispose();
     accordSim?.dispose();
     for (const tex of Object.values(texLib)) tex.dispose();
-    panoCache.forEach(p => p.then(t => t.dispose()).catch(() => {}));
     scene.traverse(node => {
       node.shadow?.dispose();
       node.geometry?.dispose();
@@ -1788,15 +1974,17 @@ export function createModel({
   }
 
   return {
-    setActive, setNight, setOrbit, setPreset, resetNorth, dispose,
-    flyToStation, enterVRPano, exitVRTo3D, toggleDollhouse, flyOutside,
+    enterCctvView, stepCctv, resetCctvAim, toggleCctvPatrol, exitCctvToOverview, flyToP01Overview, getCctvViews,
+    setActive, setNight, setHotwater, setCctvOverlay, setOrbit, setPreset, resetNorth, dispose,
+    flyToStation, toggleDollhouse, flyOutside,
     startFlyTour, stopFlyTour, toggleFlyTour,
     openAccordSim, closeAccordSim,
+    setAccordVehicle: id => accordSim?.setVehicle(id),
     setAccordMode: id => accordSim?.setMode(id),
     setAccordCam: c => accordSim?.setCamMode(c),
     toggleAccordPlay: () => accordSim?.togglePlay(),
     setAccordProgress: f => accordSim?.setProgress(f),
     setAccordSpeed: r => accordSim?.setSpeed(r),
-    getState: () => ({ loaded, viewMode, currentStation, tourPlaying, accordActive: !!accordSim?.isActive() }),
+    getState: () => ({ loaded, viewMode, currentCctvId, cctvOverlay, currentStation, tourPlaying, accordActive: !!accordSim?.isActive() }),
   };
 }

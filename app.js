@@ -12,13 +12,18 @@ let loadError = null;
 let loadFraction = 0;
 let reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false;
 
-let activeTab = 'exterior'; // 'exterior' | 'interior_3d' | 'vr_pano' | 'dollhouse' | 'accord'
+let activeTab = 'exterior'; // 'exterior' | 'interior_3d' | 'dollhouse' | 'accord' | 'cctv_fpv'
 let viewMode3d = 'exterior';
 let station3d = null;
 let cutFloor = '3f';
 let preset = 'sw';
 let orbit = false;
 let night = false;
+let cctvOn = false;
+let hotwaterOn = true;
+const gallery = $('#gallery');
+let images = [];
+let photo = 0;
 let flyTourActive = false;
 let accordActive = false;
 let simSpeedIdx = 1;
@@ -41,6 +46,8 @@ const STATION_LABELS = {
 function notice(msg, ms = 2200) {
   const el = $('#toast');
   clearTimeout(toastTimer);
+  $('#gestureTip').hidden = true;
+  clearTimeout(tipTimer);
   el.textContent = msg;
   el.hidden = false;
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
@@ -50,6 +57,8 @@ function showTip(msg, ms = 3600) {
   const el = $('#gestureTip');
   clearTimeout(tipTimer);
   if (!msg) { el.hidden = true; return; }
+  $('#toast').hidden = true;
+  clearTimeout(toastTimer);
   el.textContent = msg;
   el.hidden = false;
   tipTimer = setTimeout(() => { el.hidden = true; }, ms);
@@ -76,11 +85,15 @@ function syncUI() {
   activeTab = accordActive ? 'accord' : viewMode3d;
 
   for (const btn of all('[data-tab]')) {
-    pressed(btn, btn.dataset.tab === activeTab);
+    pressed(btn, btn.dataset.tab === (gallery.open ? 'gallery' : activeTab));
   }
   $('#subExterior').hidden = activeTab !== 'exterior';
   $('#subInterior').hidden = activeTab !== 'interior_3d';
   $('#subDollhouse').hidden = activeTab !== 'dollhouse';
+  const monitoring = activeTab === 'cctv_fpv';
+  $('#compass').title = monitoring ? '监控归位 (R)' : '指北复位';
+  $('#compass').setAttribute('aria-label', $('#compass').title);
+  $('#subCctv').hidden = $('#cctvOsd').hidden = !monitoring;
   $('#subAccord').hidden = activeTab !== 'accord';
 
   for (const btn of all('[data-preset]')) pressed(btn, btn.dataset.preset === preset);
@@ -113,13 +126,16 @@ function syncAccordHud(st) {
     return;
   }
   const gearEl = $('#simGear');
-  gearEl.textContent = st.gear > 0 ? 'D' : (st.gear < 0 ? 'R' : 'P');
+  gearEl.textContent = st.gear > 0 ? 'D' : (st.gear < 0 ? 'R' : (st.progress >= 1 ? 'P' : '停'));
   gearEl.className = 'simGear' + (st.gear < 0 ? ' rev' : (st.gear === 0 ? ' park' : ''));
-  $('#simPhase').textContent = st.phase || st.title || '雅阁出入库模拟';
+  $('#simPhase').textContent = st.phase || st.title || '出入库模拟';
 
-  const clr = Math.round((st.clearCm || 0) * 10) / 10;
+  const clr = st.minClearCm;
   const clearEl = $('#simClear');
-  clearEl.textContent = '余量 ' + clr.toFixed(1) + ' cm · ' + (st.obstacle || '');
+  const mirror = st.mirrorsFolded ? '需收镜' : st.foldRecommended ? '建议收镜' : '展镜';
+  clearEl.textContent = `最小余量 ${clr.toFixed(1)} cm · 换向 ${st.shifts} 把 · ${mirror}`;
+  clearEl.title = `${st.obstacle} · 当前余量 ${st.clearCm.toFixed(1)} cm · 展镜最小 ${st.mirrorCm.toFixed(1)} cm`;
+  for (const btn of all('[data-sim-vehicle]')) pressed(btn, btn.dataset.simVehicle === st.vehicleId);
   clearEl.className = 'simClear ' + (clr >= 20 ? 'ok' : (clr >= 12 ? 'warn' : 'tight'));
 
   const pct = Math.round((st.progress || 0) * 1000);
@@ -139,7 +155,7 @@ async function bootModel() {
   loadFraction = 0;
   renderStatus();
   try {
-    const { createModel } = await import('./model.js');
+    const { createModel } = await import('./model.js?v=20261231v20');
     model = createModel({
       container: $('#model'),
       reducedMotion: () => reduced,
@@ -149,7 +165,8 @@ async function bootModel() {
       },
       onReady() {
         syncUI();
-        showTip('单指拖动旋转 · 双指缩放 · 点击底部「室内」或「雅阁」体验', 4000);
+        buildCamList();
+        showTip(`拖动旋转 · 双指缩放 · 点「监控」查看 ${model.getCctvViews().length} 路第一视角`, 4000);
       },
       onError: modelFailed,
       onOrientation(deg) {
@@ -178,9 +195,15 @@ async function bootModel() {
         syncUI();
       },
       onAccordStatus: syncAccordHud,
+      onCctvViewChange: syncCamera,
+      onCctvPick(sp) {
+        notice(`${sp.label} · ${sp.desc}`, sp.rack ? 8000 : 3800);
+      },
     });
-    model.setActive(true);
+    model.setActive(!gallery.open);
     if (night) model.setNight(true);
+    if (cctvOn) model.setCctvOverlay(true);
+    model.setHotwater(hotwaterOn);
   } catch (err) {
     modelFailed(err);
   } finally {
@@ -192,19 +215,153 @@ function toggleNight() {
   night = !night;
   body.classList.toggle('night', night);
   pressed($('#themeToggle'), night);
-  $('#themeToggle').innerHTML = icon(night ? 'sun' : 'moon');
-  $('#themeToggle').title = night ? '切回日间光照' : '切换蓝调夜景';
+  $('#themeToggle use').setAttribute('href', night ? '#i-sun' : '#i-moon');
+  $('#themeToggle span').textContent = night ? '切回日景' : '黄昏亮灯';
+  $('#themeToggle').title = night ? '切回日景 (N)' : '黄昏亮灯 (N)';
   model?.setNight(night);
 }
+
+function setHotwater(enabled) {
+  hotwaterOn = enabled;
+  pressed($('#hotwaterToggle'), enabled);
+  model?.setHotwater(enabled);
+}
+
+function showPhoto(index) {
+  if (!images.length) return;
+  photo = (index + images.length) % images.length;
+  const item = images[photo];
+  const image = $('#galleryImage');
+  image.alt = item.label;
+  image.src = $('#galleryFull').href = './assets/gallery/' + item.file + '?v=20261231v20';
+  $('#galleryLabel').textContent = item.label;
+  $('#galleryMeta').textContent = (photo + 1) + ' / ' + images.length + '　' +
+    (item.final ? '高清' : 'Gate 3 预览') + '　' + item.width + ' × ' + item.height + '　点击查看原图';
+  const thumbs = $('#galleryImages').children;
+  for (const [i, thumb] of [...thumbs].entries()) pressed(thumb, i === photo);
+  thumbs[photo].scrollIntoView({ inline: 'center', block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+}
+
+async function openGallery() {
+  if (gallery.open) return;
+  if (viewMode3d === 'cctv_fpv') model.toggleCctvPatrol(false);
+  model?.setActive(false);
+  gallery.showModal();
+  syncUI();
+  const summary = $('#gallerySummary');
+  summary.textContent = '正在读取图集…';
+  try {
+    const res = await fetch('./assets/gallery/gallery.json?v=20261231v20', {cache:'no-cache'});
+    if (!res.ok) throw new Error('图集读取失败');
+    images = await res.json();
+    const ready = images.filter(i => i.final).length;
+    summary.textContent = images.length ? '共 ' + images.length + ' 张　' +
+      (ready ? ready + ' 张高清' : 'Gate 3 预览') : '等待预览图生成';
+    $('#galleryImages').replaceChildren(...images.map((item, index) => {
+      const button = document.createElement('button');
+      button.textContent = item.short;
+      button.title = item.label;
+      button.onclick = () => showPhoto(index);
+      return button;
+    }));
+    if (gallery.open) showPhoto(photo);
+  } catch (error) {
+    summary.textContent = '图集暂时无法读取，请关闭后重试。';
+    console.error(error);
+  }
+}
+$('#galleryClose').onclick = () => gallery.close();
+$('#galleryPrev').onclick = () => showPhoto(photo - 1);
+$('#galleryNext').onclick = () => showPhoto(photo + 1);
+gallery.onclose = () => { model?.setActive(true); syncUI(); };
+gallery.onkeydown = e => {
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    e.preventDefault();
+    showPhoto(photo + (e.key === 'ArrowLeft' ? -1 : 1));
+  }
+};
 
 function setClean(enable) {
   body.classList.toggle('clean', enable);
   $('#restoreUi').hidden = !enable;
 }
 
+const pad = n => String(n).padStart(2, '0');
+function tickClock() {
+  if ($('#cctvOsd').hidden) return;
+  const d = new Date();
+  $('#camClock').textContent = [d.getFullYear(), pad(d.getMonth()+1), pad(d.getDate())].join('-')
+    + ' ' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join(':');
+}
+setInterval(tickClock, 1000);
+
+function buildCamList() {
+  $('#camList').replaceChildren(...model.getCctvViews().map((cam, i) => {
+    const btn = document.createElement('button');
+    btn.textContent = btn.dataset.cam = cam.id;
+    btn.dataset.power = cam.power;
+    btn.title = cam.full_label + ' (' + (i + 1) + ')';
+    btn.onclick = () => model.enterCctvView(cam.id);
+    return btn;
+  }));
+}
+
+function syncCamera({ active, cam, index, total, zoom, patrol, offCenter }) {
+  if (!active) {
+    $('#camList').removeAttribute('data-current');
+    cctvOn = model.getState().cctvOverlay;
+    pressed($('#cctvToggle'), cctvOn);
+    return;
+  }
+  pressed($('#camPatrol'), patrol);
+  $('#camReset').classList.toggle('adjusted', offCenter);
+  const zoomLabel = zoom.toFixed(1) + '×';
+  if ($('#camZoom').textContent !== zoomLabel) $('#camZoom').textContent = zoomLabel;
+  const list = $('#camList');
+  if (list.dataset.current === cam.id) return;
+  list.dataset.current = cam.id;
+  showTip('');
+  $('#toast').hidden = true;
+  tickClock();
+  $('#channel').textContent = 'CH ' + pad(index + 1) + '/' + pad(total);
+  $('#camTitle').textContent = cam.floor + ' · ' + cam.full_label;
+  $('#camPower').textContent = (cam.indoor ? '⚡ ' : '☀ ') + cam.power_tag;
+  $('#camLens').textContent = 'H ' + cam.height_m.toFixed(2) + 'm · FOV ' + cam.h_fov + '°';
+  const notes = $('#camNotes');
+  notes.firstElementChild.textContent = cam.desc;
+  notes.lastElementChild.textContent = cam.solar_note || 'Cat6 有线接入 3F 独立设备间 · 3F 室内无监控';
+  notes.title = cam.desc + ' · ' + notes.lastElementChild.textContent;
+  for (const btn of list.children) {
+    pressed(btn, btn.dataset.cam === cam.id);
+    if (btn.dataset.cam === cam.id) btn.scrollIntoView({ block: 'nearest', inline: 'center', behavior: reduced ? 'auto' : 'smooth' });
+  }
+}
+
+$('#camPrev').onclick = () => model.stepCctv(-1);
+$('#camNext').onclick = () => model.stepCctv(1);
+$('#camReset').onclick = () => model.resetCctvAim();
+$('#camPatrol').onclick = () => model.toggleCctvPatrol();
+$('#camOverview').onclick = () => model.exitCctvToOverview();
+
+function toggleCctv() {
+  if (viewMode3d === 'cctv_fpv') return model.exitCctvToOverview();
+  cctvOn = !cctvOn;
+  pressed($('#cctvToggle'), cctvOn);
+  model?.setCctvOverlay(cctvOn);
+  showTip('');
+  notice(cctvOn ? '7 路监控 · 6 路室外太阳能与 1 路室内 PoE，含 P01 对射。3F 室内无监控。' : '已隐藏监控设备、视野与 P01 对射', cctvOn ? 4800 : 2600);
+}
+
 // Top bar controls
+$('#cctvToggle').onclick = toggleCctv;
 $('#themeToggle').onclick = toggleNight;
+$('#hotwaterToggle').onclick = () => {
+  setHotwater(!hotwaterOn);
+  showTip('');
+  notice(hotwaterOn ? '已显示热水器 S2 · 5F 空气能与 2F 双卫电热' : '已隐藏热水器 S2');
+};
 $('#compass').onclick = () => {
+  if (viewMode3d === 'cctv_fpv') return model.resetCctvAim();
   model?.resetNorth();
   notice('已正北复位', 1300);
 };
@@ -216,17 +373,24 @@ $('#reload').onclick = () => {
   bootModel();
 };
 
-// Main 5-tab switcher
+// Gallery remains available when WebGL is unavailable.
 for (const btn of all('[data-tab]')) {
   btn.onclick = () => {
-    if (!model?.getState?.().loaded) return;
     const tab = btn.dataset.tab;
+    if (tab === 'gallery') return openGallery();
+    if (!model?.getState?.().loaded) return;
     if (tab === 'accord') {
-      if (!accordActive) model.openAccordSim('rev_in_west');
+      if (!accordActive) model.openAccordSim('rev_in_west')?.catch(error => {
+        console.error(error);
+        notice('试驾资源加载失败，请重试。');
+        model.flyOutside('sw');
+      });
       return;
     }
     if (accordActive) model.closeAccordSim(tab !== 'exterior');
-    if (tab === 'exterior') {
+    if (tab === 'cctv_fpv') {
+      if (viewMode3d !== tab) model.enterCctvView();
+    } else if (tab === 'exterior') {
       if (!accordActive) model.flyOutside('sw');
     } else if (tab === 'interior_3d') {
       if (viewMode3d !== 'interior_3d') model.flyToStation(station3d || '3f_living');
@@ -252,6 +416,15 @@ for (const btn of all('[data-preset]')) {
   btn.onclick = () => {
     preset = btn.dataset.preset;
     orbit = false;
+    if (preset === 'hotwater') {
+      setHotwater(true);
+      if (cctvOn) {
+        cctvOn = false;
+        pressed($('#cctvToggle'), false);
+        model?.setCctvOverlay(false);
+      }
+      showTip('5F 露台与热水 · 拖动环视，滚轮或双指缩放');
+    }
     model?.setPreset(preset);
     syncUI();
   };
@@ -262,7 +435,10 @@ for (const btn of all('[data-station]')) {
   btn.onclick = () => model?.flyToStation(btn.dataset.station);
 }
 
-// Accord simulator controls
+// Garage simulator controls
+for (const btn of all('[data-sim-vehicle]')) {
+  btn.onclick = () => model?.setAccordVehicle(btn.dataset.simVehicle);
+}
 $('#simPlay').onclick = () => model?.toggleAccordPlay();
 $('#simScrub').oninput = () => model?.setAccordProgress(Number($('#simScrub').value) / 1000);
 $('#simSpeed').onclick = () => {
@@ -280,7 +456,22 @@ for (const btn of all('[data-sim-cam]')) {
 
 // Keyboard shortcuts (desktop convenience)
 document.addEventListener('keydown', e => {
-  if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+  if (gallery.open || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+  if (viewMode3d === 'cctv_fpv' && /^(ArrowLeft|ArrowRight|[1-9]|r| |Escape)$/i.test(e.key)) {
+    e.preventDefault();
+    if (e.repeat && e.key === ' ') return;
+    if (e.key === 'Escape') {
+      setClean(false);
+      model.exitCctvToOverview();
+    } else if (e.key === ' ') model.toggleCctvPatrol();
+    else if (e.key.toLowerCase() === 'r') model.resetCctvAim();
+    else if (e.key.startsWith('Arrow')) model.stepCctv(e.key === 'ArrowRight' ? 1 : -1);
+    else {
+      const target = model.getCctvViews()[Number(e.key) - 1];
+      if (target) model.enterCctvView(target.id);
+    }
+    return;
+  }
   if (e.key === 'Escape' && body.classList.contains('clean')) {
     setClean(false);
     return;
@@ -292,6 +483,8 @@ document.addEventListener('keydown', e => {
     if (accordActive) model?.toggleAccordPlay();
     else model?.toggleFlyTour();
   } else if (k === 'n') toggleNight();
+  else if (k === 'c') toggleCctv();
+  else if (k === 't') $('#hotwaterToggle').click();
 });
 
 window.matchMedia?.('(prefers-reduced-motion: reduce)').addEventListener?.('change', e => {

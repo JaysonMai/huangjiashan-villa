@@ -5,17 +5,25 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
   <meta name="theme-color" content="#0b0d12">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>黄家山五层现代宅 · 3D 实景与雅阁出入库模拟</title>
-  <link rel="icon" href="./villa.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=20261228v7">
+  <title>黄家山五层现代宅 · 3D 实景与迈巴赫出入库模拟</title>
+  <link rel="icon" href="./villa.svg?v=20261231v20" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css?v=20261231v20">
   <script type="importmap">
-    {"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/addons/"}}
+    {"imports":{
+      "three":"./vendor/three/build/three.module.js?v=20261231v20",
+      "three/addons/":"./vendor/three/addons/",
+      "./vendor/three/build/three.core.js":"./vendor/three/build/three.core.js?v=20261231v20",
+      "./vendor/three/addons/utils/BufferGeometryUtils.js":"./vendor/three/addons/utils/BufferGeometryUtils.js?v=20261231v20",
+      "./vendor/three/addons/utils/SkeletonUtils.js":"./vendor/three/addons/utils/SkeletonUtils.js?v=20261231v20"
+    }}
   </script>
-  <script src="./vendor/gsap/gsap.min.js" defer></script>
-  <script src="./app.js?v=20261228v7" type="module"></script>
+  <script src="./vendor/gsap/gsap.min.js?v=20261231v20" defer></script>
+  <script src="./app.js?v=20261231v20" type="module"></script>
 </head>
 <body data-mode="model3d">
   <svg id="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-water" viewBox="0 0 24 24"><path d="M12 2C11 5 4.5 11.4 4.5 15a7.5 7.5 0 0 0 15 0C19.5 11.4 13 5 12 2Z"/><path d="M8 15a4 4 0 0 0 4 4"/></symbol>
+    <symbol id="i-gallery" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2.5"/><circle cx="8" cy="9" r="1.4"/><path d="m3 18 5-5 3 3 5-6 5 6"/></symbol>
     <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></symbol>
     <symbol id="i-enter" viewBox="0 0 24 24"><path d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5"/><path d="M3 12h12m-4-4 4 4-4 4"/></symbol>
     <symbol id="i-dollhouse" viewBox="0 0 24 24"><path d="M3 10.5 12 4l9 6.5V20H3z"/><path d="M9 20v-7h6v7M3 13h18"/></symbol>
@@ -26,16 +34,17 @@
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14a8.8 8.8 0 0 1-10.5-10.5 8.8 8.8 0 1 0 10.5 10.5Z"/></symbol>
     <symbol id="i-hide" viewBox="0 0 24 24"><path d="M3 3l18 18M10 5.3Q11 5 12 5q6 0 10 7-1.3 2.4-3.1 4M6 6.8Q3.6 8.9 2 12q4 7 10 7 2.4 0 4.6-1.2M10 10a3 3 0 0 0 4 4"/></symbol>
     <symbol id="i-orbit" viewBox="0 0 24 24"><path d="M3 8l3 2-3 2M6 10c-2 0-4 1-4 3 0 3 5 5 10 5s10-2 10-5q0-2-4-3"/><circle cx="12" cy="10" r="3.6"/></symbol>
+    <symbol id="i-cctv" viewBox="0 0 24 24"><path d="M3 8.5 14.8 5l3.7 5.2-11.8 3.5Z"/><path d="m16.7 7.6 3.8-1.1 1 3.2-3.8 1.1"/><path d="M7.5 13.5v4.5H4"/><circle cx="10.2" cy="9.6" r="1.1"/></symbol>
   </svg>
 
   <main id="stage" aria-label="黄家山五层现代宅 3D 漫游">
     <div id="model" class="cover" aria-label="建筑三维实景模型"></div>
 
     <div class="hud cover" id="hud">
-      <!-- Slim Top Bar: Brand | Optional Status | Compact 3-tool Capsule -->
+      <!-- Brand, status, scene layers and navigation -->
       <header class="topbar">
         <div class="brand">
-          <img src="./villa.svg" alt="" width="28" height="30">
+          <img src="./villa.svg?v=20261231v20" alt="" width="28" height="30">
           <div class="brandText">
             <h1>黄家山宅</h1>
             <small>5F 3D 实模</small>
@@ -47,9 +56,15 @@
           <span id="statusText">3F 中空挑高客厅</span>
         </div>
 
-        <div class="topTools glass">
-          <button id="themeToggle" class="toolBtn" title="切换日间 / 蓝调夜景" aria-label="切换日间与蓝调夜景" aria-pressed="false">
-            <svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg>
+        <div class="topTools glass" role="group" aria-label="图层与视角">
+          <button id="cctvToggle" class="toolBtn layerBtn" title="切换 7 路监控视野、P01 对射与设备间标记 (C)" aria-label="7 路监控与 P01 对射" aria-pressed="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-cctv"/></svg><span>7 路监控</span>
+          </button>
+          <button id="themeToggle" class="toolBtn layerBtn" title="切换日景与黄昏亮灯 (N)" aria-label="外墙亮灯" aria-pressed="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg><span>黄昏亮灯</span>
+          </button>
+          <button id="hotwaterToggle" class="toolBtn layerBtn" aria-pressed="true" aria-label="热水器 S2" title="切换 5F 空气能与 2F 双卫电热水器 (T)">
+            <svg class="icon" aria-hidden="true"><use href="#i-water"/></svg><span>热水器 S2</span>
           </button>
           <button id="compass" class="toolBtn compassBtn" title="指北复位" aria-label="指北复位">
             <svg viewBox="-24 -24 48 48" aria-hidden="true">
@@ -67,10 +82,21 @@
         </div>
       </header>
 
+      <div id="cctvOsd" hidden>
+        <i></i><i></i><i></i><i></i>
+        <div class="osdInfo">
+          <strong id="channel"></strong><span id="camTitle"></span>
+          <time id="camClock"></time>
+        </div>
+        <div class="osdInfo optics">
+          <span id="camPower"></span><span id="camLens"></span><strong id="camZoom"></strong>
+        </div>
+      </div>
+
       <!-- Subtle auto-fading gesture tip -->
       <div id="gestureTip" class="glass gestureTip" hidden></div>
 
-      <!-- Unified Calm Bottom Dock: 1 Contextual Strip + 1 Main 5-Tab Bar -->
+      <!-- Contextual strip and main navigation -->
       <section class="dockWrap" aria-label="视图与控制">
         <!-- Context 1: Exterior presets & one-take tour -->
         <div class="subTray glass" id="subExterior">
@@ -79,6 +105,7 @@
           </button>
           <i class="sep"></i>
           <button data-preset="sw" aria-pressed="true">西南全景</button>
+          <button data-preset="hotwater">5F 露台与热水</button>
           <button data-preset="aerial">高空鸟瞰</button>
           <button data-preset="se">东南立面</button>
           <button data-preset="terrace">2F 露台</button>
@@ -105,20 +132,25 @@
           <button data-cut="3f" aria-pressed="true">3F 剖切 · 挑空客餐</button>
         </div>
 
-        <!-- Context 5: 1:1 Honda Accord Driving Simulator -->
-        <div class="accordCard glass" id="subAccord" hidden aria-label="雅阁出入库模拟">
+        <!-- Context 5: 1:1 garage driving simulator -->
+        <div class="accordCard glass" id="subAccord" hidden aria-label="三车出入库模拟">
           <div class="accordTop">
             <span class="simGear" id="simGear">R</span>
-            <span class="simPhase" id="simPhase">十一代雅阁 1:1 出入库模拟</span>
+            <span class="simPhase" id="simPhase">1:1 出入库模拟</span>
             <span class="simClear ok" id="simClear">余量 -- cm</span>
+          </div>
+          <div class="accordScroll" id="accordVehicles" role="group" aria-label="选择试驾车辆">
+            <button data-sim-vehicle="accord" aria-pressed="false">雅阁 4.98m</button>
+            <button data-sim-vehicle="long_no_rws" aria-pressed="true">迈巴赫 5.48m (无后转)</button>
+            <button data-sim-vehicle="long_rws" aria-pressed="false" title="低速后轮反向转动，最大 10°">迈巴赫 5.48m (10°后转)</button>
           </div>
           <div class="accordScroll" id="accordModes">
             <button data-sim-mode="rev_in_west" aria-pressed="true">西路倒库</button>
             <button data-sim-mode="rev_in_south">南巷倒库</button>
             <button data-sim-mode="drive_out_e">左拐出南巷</button>
             <button data-sim-mode="drive_out_w">右拐上西路</button>
-            <button data-sim-mode="nose_in">对比·车头扎进</button>
-            <button data-sim-mode="rev_out">对比·朝里倒出</button>
+            <button data-sim-mode="nose_in">车头入库</button>
+            <button data-sim-mode="rev_out">倒车出库</button>
           </div>
           <div class="accordBar">
             <button id="simPlay" class="simPlayBtn" aria-label="播放或暂停"><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg></button>
@@ -137,7 +169,18 @@
           </div>
         </div>
 
-        <!-- Single Clean 4-Tab Bottom Bar -->
+        <div id="subCctv" class="glass" hidden>
+          <div class="camActions">
+            <button id="camPrev" aria-label="上一台" title="上一台 (←)">‹</button>
+            <div id="camNotes" aria-live="polite"><span></span><small></small></div>
+            <button id="camNext" aria-label="下一台" title="下一台 (→)">›</button>
+            <button id="camReset" title="恢复安装朝向与 1.0× (R)">归位</button>
+            <button id="camPatrol" title="每 4.2 秒切换 (Space)">轮巡</button>
+            <button id="camOverview" title="全景布控 (Esc)">全景布控</button>
+          </div>
+          <div id="camList" role="group" aria-label="监控快选"></div>
+        </div>
+
         <nav class="mainTabs glass" id="mainTabs" aria-label="主功能切换">
           <button data-tab="exterior" aria-pressed="true">
             <svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg><span>外观</span>
@@ -149,7 +192,13 @@
             <svg class="icon" aria-hidden="true"><use href="#i-dollhouse"/></svg><span>剖切</span>
           </button>
           <button data-tab="accord" aria-pressed="false">
-            <svg class="icon" aria-hidden="true"><use href="#i-car"/></svg><span>雅阁</span>
+            <svg class="icon" aria-hidden="true"><use href="#i-car"/></svg><span>试驾</span>
+          </button>
+          <button data-tab="cctv_fpv" aria-pressed="false">
+            <svg class="icon" aria-hidden="true"><use href="#i-cctv"/></svg><span>监控</span>
+          </button>
+          <button data-tab="gallery" aria-pressed="false" aria-label="高清效果图与水电图集" aria-haspopup="dialog" aria-controls="gallery" title="高清效果图与水电图集">
+            <svg class="icon" aria-hidden="true"><use href="#i-gallery"/></svg><span>图集</span>
           </button>
         </nav>
       </section>
@@ -167,5 +216,20 @@
 
     <div id="toast" role="status" class="glass" hidden></div>
   </main>
+  <dialog id="gallery" aria-labelledby="galleryTitle">
+    <header>
+      <div><h2 id="galleryTitle">高清效果图与水电图集</h2><small id="gallerySummary" role="status"></small></div>
+      <button id="galleryClose" autofocus aria-label="关闭图集">×</button>
+    </header>
+    <figure>
+      <a id="galleryFull" target="_blank" rel="noopener" title="在新标签页查看原图"><img id="galleryImage" alt=""></a>
+      <figcaption>
+        <button id="galleryPrev" aria-label="上一张">‹</button>
+        <div aria-live="polite"><strong id="galleryLabel"></strong><small id="galleryMeta"></small></div>
+        <button id="galleryNext" aria-label="下一张">›</button>
+      </figcaption>
+    </figure>
+    <nav id="galleryImages" aria-label="选择图片"></nav>
+  </dialog>
 </body>
 </html>

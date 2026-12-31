@@ -1,0 +1,90 @@
+[
+  {
+    "file": "01_SW_HERO_final.png",
+    "short": "西南蓝调",
+    "label": "西南主立面与西入户",
+    "final": true,
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "file": "02_NE_DAY_final.png",
+    "short": "东北晴天",
+    "label": "东北立面与防火梯",
+    "final": true,
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "file": "03_TERRACE_final.png",
+    "short": "2F 露台",
+    "label": "二层分户露台与挑空客厅",
+    "final": true,
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "file": "03_TERRACE_P01_final.png",
+    "short": "P01 对射",
+    "label": "二层露台周界对射示意",
+    "final": true,
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "file": "04_F5_HOTWATER_DUSK_final.png",
+    "short": "5F 蓝调",
+    "label": "五层露台与空气能热水器",
+    "final": true,
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "file": "CHECK_WEST_ENTRY_KUMQUAT_final.png",
+    "short": "西门金桔",
+    "label": "西入户玻璃雨篷与金桔盆栽",
+    "final": true,
+    "width": 1920,
+    "height": 1080
+  },
+  {
+    "file": "hotwater_A_v2_final.png",
+    "short": "图 A",
+    "label": "屋面热水系统总览",
+    "final": true,
+    "width": 1600,
+    "height": 1000
+  },
+  {
+    "file": "hotwater_B_v2_final.png",
+    "short": "图 B",
+    "label": "空气能机组与检修空间",
+    "final": true,
+    "width": 1600,
+    "height": 1000
+  },
+  {
+    "file": "hotwater_C_v2_final.png",
+    "short": "图 C",
+    "label": "五层热水系统平面",
+    "final": true,
+    "width": 1600,
+    "height": 1000
+  },
+  {
+    "file": "hotwater_D_v2_final.png",
+    "short": "图 D",
+    "label": "二层东西两卫电热水器与配件",
+    "final": true,
+    "width": 1600,
+    "height": 1000
+  },
+  {
+    "file": "hotwater_E_v2_final.png",
+    "short": "图 E",
+    "label": "混水、回水与排水管路详图",
+    "final": true,
+    "width": 1600,
+    "height": 1000
+  }
+]

@@ -1,25 +1,131 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js?v=20261231v20';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js?v=20261231v20';
 
-const SIM_URL = './assets/models/accord_sim.json';
+const SIM_URL = './assets/models/accord_sim.json?v=20261231v20';
+const MAYBACH_URL = './assets/models/maybach_s680.glb?v=20261231v20';
+const DRACO_PATH = './vendor/three/addons/libs/draco/gltf/';
 const { lerp, clamp } = THREE.MathUtils;
 
-/**
- * Procedural 1:1 11th-Gen Honda Accord (4.980m x 1.862m body, 2.130m mirrors, 1.449m H, 2.830m WB)
- * Local frame:
- *   origin (0, 0, 0) = Rear axle center at ground contact patch
- *   +X = Forward (front axle = +2.830, front bumper = +3.880, rear bumper = -1.100)
- *   +Y = Up (roof crown = +1.449)
- *   -Z = Left (LHD driver side), +Z = Right
- */
-function buildAccordMesh(envMap) {
+function makeContactShadow(length, width, front, rear) {
+  const shCanvas = document.createElement('canvas');
+  shCanvas.width = 128;
+  shCanvas.height = 64;
+  const sctx = shCanvas.getContext('2d');
+  const grad = sctx.createRadialGradient(64, 32, 8, 64, 32, 58);
+  grad.addColorStop(0, 'rgba(0,0,0,0.62)');
+  grad.addColorStop(0.75, 'rgba(0,0,0,0.34)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  sctx.fillStyle = grad;
+  sctx.fillRect(0, 0, 128, 64);
+  const shTex = new THREE.CanvasTexture(shCanvas);
+  const shadowPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(length + 0.36, width + 0.38),
+    new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false, opacity: 0.85 }),
+  );
+  shadowPlane.rotation.x = -Math.PI / 2;
+  shadowPlane.position.set((front + rear) / 2, 0.022, 0);
+  shadowPlane.name = 'ContactShadow';
+  return { shadowPlane, shTex };
+}
+
+function buildMaybachFromGLB(templateScene, envMap, spec) {
   const root = new THREE.Group();
-  root.name = 'Accord_11G_Root';
+  root.name = spec.name || '迈巴赫 S680';
+  root.rotation.order = 'YZX';
+
+  const model = templateScene.clone(true);
+  const clonedMaterials = new Set();
+  const reverseMats = [];
+  let revGroup = null;
+
+  model.traverse(o => {
+    if (o.name === 'Maybach_ReverseLights') revGroup = o;
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      const nextMats = mats.map(m => {
+        if (!m) return m;
+        const c = m.clone();
+        clonedMaterials.add(c);
+        if (envMap && 'envMap' in c) {
+          c.envMap = envMap;
+          c.envMapIntensity = (c.metalness || 0) > 0.7 ? 1.35 : 1.05;
+        }
+        if (/RevLED|MB_ReverseLED/i.test(o.name) || /MB_ReverseLED/i.test(c.name || '')) {
+          c.emissive = new THREE.Color(0xffffff);
+          c.emissiveIntensity = 0.0;
+          reverseMats.push(c);
+        }
+        return c;
+      });
+      o.material = Array.isArray(o.material) ? nextMats : nextMats[0];
+    }
+  });
+  root.add(model);
+
+  const pivots = [];
+  const spinWheels = [];
+  for (const [pName, sName, front] of [
+    ['Wheel_FL', 'Spin_FL', true],
+    ['Wheel_FR', 'Spin_FR', true],
+    ['Wheel_RL', 'Spin_RL', false],
+    ['Wheel_RR', 'Spin_RR', false],
+  ]) {
+    const pivot = model.getObjectByName(pName);
+    const spinner = model.getObjectByName(sName);
+    if (pivot && spinner) {
+      pivots.push({ pivot, x: pivot.position.x, z: pivot.position.z, front });
+      spinWheels.push(spinner);
+    }
+  }
+
+  const rear = -spec.rear_overhang;
+  const front = spec.wheelbase + spec.front_overhang;
+  const { shadowPlane, shTex } = makeContactShadow(spec.length, spec.width_body, front, rear);
+  root.add(shadowPlane);
+
+  const dummyMat = { emissiveIntensity: 0 };
+  const reverseMat = {
+    get emissiveIntensity() { return reverseMats[0]?.emissiveIntensity ?? 0; },
+    set emissiveIntensity(v) {
+      if (revGroup) revGroup.visible = v > 0.1;
+      for (const m of reverseMats) m.emissiveIntensity = v;
+    },
+  };
+  reverseMat.emissiveIntensity = 0;
+
+  return {
+    root,
+    isGLBMaybach: true,
+    cabinGroup: { visible: true },
+    pivots,
+    spec,
+    spinWheels,
+    reverseMat,
+    taillightMat: dummyMat,
+    wheelR: 0.355,
+    dispose() {
+      for (const m of clonedMaterials) m.dispose();
+      shadowPlane.geometry?.dispose();
+      shadowPlane.material?.dispose();
+      shTex.dispose();
+    },
+  };
+}
+
+// +X forward, +Y up, -Z driver side. Origin at the rear contact line.
+function buildSedan(envMap, spec, folded) {
+  const flagship = spec.color === 'obsidian';
+  const root = new THREE.Group();
+  root.name = spec.name;
   root.rotation.order = 'YZX'; // World Y yaw -> local Z pitch (nose up) -> local X roll
 
   const bodyPaint = new THREE.MeshStandardMaterial({
-    color: 0xf0f3f7,
+    color: flagship ? 0x11161e : 0xf0f3f7,
     roughness: 0.22,
-    metalness: 0.34,
+    metalness: flagship ? 0.62 : 0.34,
     envMap: envMap || null,
     envMapIntensity: 0.95,
   });
@@ -76,145 +182,123 @@ function buildAccordMesh(envMap) {
   });
   const interiorMat = new THREE.MeshStandardMaterial({ color: 0x20232a, roughness: 0.78 });
 
-  // 1) Sculpted lower sedan body profile with REAL semicircular wheel-arch cutouts at rear (x=0) & front (x=2.83)!
-  const lowerShape = new THREE.Shape();
-  lowerShape.moveTo(-1.02, 0.25);
-  lowerShape.lineTo(-0.42, 0.23);
-  lowerShape.absarc(0.00, 0.34, 0.42, Math.PI, 0, true);       // Rear wheel arch cutout
-  lowerShape.lineTo(2.41, 0.22);
-  lowerShape.absarc(2.83, 0.34, 0.42, Math.PI, 0, true);       // Front wheel arch cutout
-  lowerShape.lineTo(3.78, 0.22);
-  lowerShape.lineTo(3.86, 0.36);
-  lowerShape.lineTo(3.84, 0.66);
-  lowerShape.lineTo(3.66, 0.79);
-  lowerShape.lineTo(2.42, 0.90); // hood cowl
-  lowerShape.lineTo(0.15, 0.96); // beltline rising subtly aft
-  lowerShape.lineTo(-0.88, 0.96); // sleek Accord trunk deck
-  lowerShape.lineTo(-1.07, 0.86);
-  lowerShape.lineTo(-1.08, 0.44);
-  lowerShape.closePath();
+  // All dimensions are in metres about the rear axle. Keep the arch centres
+  // fixed at 0 and wb, including when the wheelbase changes.
+  const { wheelbase: wb, width_body: width, height, rear_overhang: overhang } = spec;
+  const rear = -overhang, front = wb + spec.front_overhang, hw = width / 2;
+  const wheelR = spec.wheel_radius, wheelW = 0.235;
+  const sill = 0.92 * height / 1.449;
+  const box = (parent, material, x, y, z, dx, dy, dz) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(dx, dy, dz), material);
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  };
+  const body = new THREE.Shape();
+  body.moveTo(rear + 0.06, 0.24);
+  for (const axle of [0, wb]) {
+    body.lineTo(axle - 0.405, 0.215);
+    body.absarc(axle, wheelR, 0.405, Math.PI, 0, true);
+    body.lineTo(axle + 0.405, 0.215);
+  }
+  body.lineTo(front - 0.07, 0.215);
+  body.lineTo(front, 0.30);
+  body.lineTo(front, 0.64);
+  body.quadraticCurveTo(front - 0.03, 0.79, front - 0.26, 0.81);
+  body.lineTo(wb - 0.4, sill);
+  body.lineTo(rear + 0.18, sill + 0.04);
+  body.quadraticCurveTo(rear, sill + 0.03, rear, 0.83);
+  body.lineTo(rear, 0.36);
+  body.closePath();
+  const shell = new THREE.ExtrudeGeometry(body, { depth: width, bevelEnabled: false, curveSegments: 24 });
+  shell.translate(0, 0, -hw);
+  const pos = shell.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const inset = Math.max(0, rear + 0.42 - x, x - front + 0.42);
+    pos.setZ(i, Math.sign(pos.getZ(i)) * (hw - 0.55 * inset ** 2));
+  }
+  shell.computeVertexNormals();
+  const skin = new THREE.Mesh(shell, bodyPaint);
+  skin.castShadow = skin.receiveShadow = true;
+  root.add(skin);
+  box(root, lowerTrim, wb/2, 0.21, 0, wb - 0.84, 0.09, width - 0.02);
+  box(root, lowerTrim, rear + 0.31, 0.245, 0, 0.47, 0.105, width - 0.25);
+  box(root, lowerTrim, front - 0.28, 0.22, 0, 0.45, 0.09, width - 0.25);
 
-  const lowerGeo = new THREE.ExtrudeGeometry(lowerShape, {
-    depth: 1.76,
-    bevelEnabled: true,
-    bevelThickness: 0.04,
-    bevelSize: 0.032,
-    bevelSegments: 2,
-  });
-  lowerGeo.translate(0, 0, -0.88);
-  const lowerMesh = new THREE.Mesh(lowerGeo, bodyPaint);
-  lowerMesh.castShadow = true;
-  lowerMesh.receiveShadow = true;
-  root.add(lowerMesh);
-
-  // Mid rocker skirts strictly between wheel arches + dark front/rear aero lips
-  const midSkirt = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.09, 1.82), lowerTrim);
-  midSkirt.position.set(1.415, 0.21, 0);
-  const rearDiffuser = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.12, 1.78), lowerTrim);
-  rearDiffuser.position.set(-0.78, 0.26, 0);
-  const frontLip = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.09, 1.78), lowerTrim);
-  frontLip.position.set(3.58, 0.22, 0);
-  root.add(midSkirt, rearDiffuser, frontLip);
-
-  // 2) Sleek fastback cabin greenhouse (hidden cleanly when in driver-eye interior view!)
+  // Tapered side glass, sloped screens and crown share a single roofline.
   const cabinGroup = new THREE.Group();
-  cabinGroup.name = 'Accord_Cabin_Shell';
-
-  const cabinShape = new THREE.Shape();
-  cabinShape.moveTo(-0.56, 0.93);
-  cabinShape.lineTo(2.46, 0.88);
-  cabinShape.lineTo(1.88, 1.38);  // swept A-pillar
-  cabinShape.lineTo(1.25, 1.445); // roof crown
-  cabinShape.lineTo(0.46, 1.41);  // sleek fastback drop
-  cabinShape.lineTo(-0.48, 0.97); // fastback rear glass
-  cabinShape.closePath();
-
-  const cabinGeo = new THREE.ExtrudeGeometry(cabinShape, {
-    depth: 1.40,
-    bevelEnabled: true,
-    bevelThickness: 0.055,
-    bevelSize: 0.03,
-    bevelSegments: 2,
-  });
-  cabinGeo.translate(0, 0, -0.70);
-  const glassCabin = new THREE.Mesh(cabinGeo, glassMat);
-  glassCabin.castShadow = true;
-  cabinGroup.add(glassCabin);
-
-  // Flush pearl-white roof panel
-  const roofCap = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.025, 1.32), bodyPaint);
-  roofCap.position.set(0.96, 1.446, 0);
-  cabinGroup.add(roofCap);
-
-  // Subtle dark B-pillar
-  const bPillar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.46, 1.49), lowerTrim);
-  bPillar.position.set(1.12, 1.18, 0);
-  cabinGroup.add(bPillar);
   root.add(cabinGroup);
-
-  // Low-profile interior dash + steering wheel visible cleanly at bottom edge of driver-seat view
-  const dash = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 1.42), interiorMat);
-  dash.position.set(2.22, 0.84, 0);
-  root.add(dash);
+  const profile = [
+    [-0.61, sill + 0.015, hw - 0.105], [0.34, height - 0.065, hw - 0.22],
+    [0.66, height - 0.023, hw - 0.235], [wb - 1.35, height - 0.023, hw - 0.235],
+    [wb - 1.03, height - 0.075, hw - 0.22], [wb - 0.36, sill - 0.01, hw - 0.105],
+  ];
+  const sidePts = side => profile.map(([x,y,z]) => new THREE.Vector3(x, y, z * side));
+  const l = sidePts(-1), r = sidePts(1);
+  function panel(points, mat) {
+    const geo = new THREE.BufferGeometry().setFromPoints(points);
+    const indices = [];
+    for (let i = 2; i < points.length; i++) indices.push(0, i-1, i);
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    cabinGroup.add(new THREE.Mesh(geo, mat));
+  }
+  glassMat.side = bodyPaint.side = THREE.DoubleSide;
+  for (let i = 1; i < profile.length; i++) {
+    panel([l[i-1], l[i], r[i], r[i-1]], i === 1 || i === 5 ? glassMat : bodyPaint);
+  }
+  const trim = (points, mat, radius) => {
+    for (let i = 1; i < points.length; i++) {
+      const edge = new THREE.LineCurve3(points[i-1], points[i]);
+      cabinGroup.add(new THREE.Mesh(new THREE.TubeGeometry(edge, 1, radius, 8), mat));
+    }
+  };
+  for (const pts of [l, r]) {
+    panel(pts, glassMat);
+    trim([...pts, pts[0]], flagship ? chromeMat : lowerTrim, flagship ? 0.013 : 0.009);
+    const side = Math.sign(pts[0].z);
+    trim([new THREE.Vector3(wb * 0.44, sill + 0.01, side * (hw - 0.105)),
+          new THREE.Vector3(wb * 0.42, height - 0.028, side * (hw - 0.235))], lowerTrim, 0.037);
+  }
+  box(cabinGroup, bodyPaint, (0.66 + wb - 1.35)/2, height - 0.012, 0,
+      wb - 2.01, 0.024, width - 0.47);
+  box(root, interiorMat, wb - 0.61, sill - 0.06, 0, 0.44, 0.14, width - 0.42);
   const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.016, 10, 24), lowerTrim);
-  wheelRim.position.set(1.92, 0.95, -0.42);
+  wheelRim.position.set(wb - 0.91, sill + 0.03, -0.42);
   wheelRim.rotation.y = Math.PI / 2;
-  wheelRim.rotation.x = 0.25;
   root.add(wheelRim);
 
-  // 3) 11th-Gen Accord signature face: hexagonal grille, slim LED headlights, full-width tail bar
-  const grille = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.26, 0.92), grilleMat);
-  grille.position.set(3.855, 0.56, 0);
-  root.add(grille);
-
-  const badgeF = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.09, 0.11), chromeMat);
-  badgeF.position.set(3.875, 0.60, 0);
-  root.add(badgeF);
-
-  for (const side of [-1, 1]) {
-    // Slim wrap-around LED headlight blade
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.42), headlightMat);
-    hl.position.set(3.75, 0.67, side * 0.66);
-    root.add(hl);
-
-    // Side wing mirrors spanning exact 2.130m (z = ±1.065m!)
-    const stalk = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 0.14), lowerTrim);
-    stalk.position.set(2.02, 0.93, side * 0.89);
-    root.add(stalk);
-    const mirrorHousing = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.11, 0.17), bodyPaint);
-    mirrorHousing.position.set(1.98, 0.96, side * 0.98);
-    mirrorHousing.castShadow = true;
-    root.add(mirrorHousing);
-
-    // Reverse lamps inside tail cluster (illuminate bright white when gear < 0!)
-    const revL = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.055, 0.22), reverseMat);
-    revL.position.set(-1.085, 0.79, side * 0.54);
-    root.add(revL);
+  box(root, grilleMat, front - 0.024, 0.53, 0, 0.048, 0.33, 1.01);
+  if (flagship) {
+    for (let i = -8; i <= 8; i++) box(root, chromeMat, front - 0.003, 0.54, i * 0.055, 0.006, 0.30, 0.009);
   }
+  const mirrorEdge = (folded ? spec.width_mirrors_folded : spec.width_mirrors) / 2;
+  const mirrors = new THREE.Group();
+  mirrors.name = folded ? 'Mirrors_folded' : 'Mirrors_unfolded';
+  root.add(mirrors);
+  for (const side of [-1, 1]) {
+    box(root, headlightMat, front - 0.11, 0.68, side * (hw - 0.29), 0.22, 0.068, 0.35);
+    box(root, reverseMat, rear + 0.015, 0.76, side * 0.54, 0.03, 0.055, 0.22);
+    for (const x of [0.58, wb/2 + 0.14]) {
+      box(root, chromeMat, x, sill - 0.13, side * (hw - 0.004), 0.16, 0.028, 0.008);
+    }
+    const inner = hw - (folded ? 0.09 : 0.025);
+    box(mirrors, lowerTrim, spec.mirror_x, sill + 0.048, side * (hw - 0.08), 0.09, 0.04, 0.16);
+    box(mirrors, bodyPaint, spec.mirror_x, sill + 0.076, side * (mirrorEdge + inner)/2,
+        spec.mirror_length, 0.105, mirrorEdge - inner);
+    box(mirrors, chromeMat, spec.mirror_x - 0.098, sill + 0.076, side * (mirrorEdge + inner)/2,
+        0.004, 0.072, mirrorEdge - inner - 0.018);
+  }
+  box(root, taillightMat, rear + 0.015, 0.85, 0, 0.03, 0.065, width - 0.23);
+  const plate = new THREE.MeshStandardMaterial({ color: 0x1d4fa8, roughness: 0.4 });
+  box(root, plate, front - 0.01, 0.39, 0, 0.02, 0.13, 0.44);
+  box(root, plate, rear + 0.01, 0.58, 0, 0.02, 0.13, 0.44);
 
-  // Full-width 11th-Gen Accord crimson LED rear light bar
-  const tailBar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.075, 1.66), taillightMat);
-  tailBar.position.set(-1.082, 0.85, 0);
-  root.add(tailBar);
-
-  // License plates (front & rear)
-  const plateMat = new THREE.MeshStandardMaterial({ color: 0x1d4fa8, roughness: 0.4 });
-  const plateF = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.13, 0.44), plateMat);
-  plateF.position.set(3.882, 0.41, 0);
-  const plateR = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.13, 0.44), plateMat);
-  plateR.position.set(-1.095, 0.60, 0);
-  root.add(plateF, plateR);
-
-  // 4) Four 1:1 Wheels (R = 0.345m, W = 0.235m) with rotating spokes + Ackermann front steer pivots
-  const wheelR = 0.345;
-  const wheelW = 0.235;
-  const wheelSpecs = [
-    { x: 2.830, z: -0.825, front: true },  // FL
-    { x: 2.830, z:  0.825, front: true },  // FR
-    { x: 0.000, z: -0.825, front: false }, // RL
-    { x: 0.000, z:  0.825, front: false }, // RR
-  ];
-  const frontPivots = [];
+  const wheelSpecs = [wb, 0].flatMap(x => [-1, 1].map(sign => ({
+    x, z: sign * spec.track / 2, front: x === wb,
+  })));
+  const pivots = [];
   const spinWheels = [];
 
   const tireGeo = new THREE.CylinderGeometry(wheelR, wheelR, wheelW, 24);
@@ -225,9 +309,9 @@ function buildAccordMesh(envMap) {
 
   for (const ws of wheelSpecs) {
     // Dark recessed wheel well arch
-    const well = new THREE.Mesh(new THREE.CylinderGeometry(wheelR + 0.05, wheelR + 0.05, 0.26, 16), lowerTrim);
+    const well = new THREE.Mesh(new THREE.CylinderGeometry(wheelR + 0.04, wheelR + 0.04, 0.24, 16), lowerTrim);
     well.rotation.x = Math.PI / 2;
-    well.position.set(ws.x, wheelR + 0.02, ws.z * 0.94);
+    well.position.set(ws.x, wheelR + 0.04, ws.z * 0.94);
     root.add(well);
 
     const pivot = new THREE.Group();
@@ -245,7 +329,7 @@ function buildAccordMesh(envMap) {
     }
     pivot.add(spinner);
     root.add(pivot);
-    if (ws.front) frontPivots.push(pivot);
+    pivots.push({ pivot, ...ws });
     spinWheels.push(spinner);
   }
 
@@ -262,17 +346,20 @@ function buildAccordMesh(envMap) {
   sctx.fillRect(0, 0, 128, 64);
   const shTex = new THREE.CanvasTexture(shCanvas);
   const shadowPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.35, 2.28),
+    new THREE.PlaneGeometry(spec.length + 0.36, width + 0.38),
     new THREE.MeshBasicMaterial({ map: shTex, transparent: true, depthWrite: false, opacity: 0.85 }),
   );
   shadowPlane.rotation.x = -Math.PI / 2;
-  shadowPlane.position.set(1.39, 0.022, 0);
+  shadowPlane.position.set((front + rear)/2, 0.022, 0);
+  shadowPlane.name = 'ContactShadow';
   root.add(shadowPlane);
 
   return {
     root,
     cabinGroup,
-    frontPivots,
+    pivots,
+    spec,
+    mirrors,
     spinWheels,
     reverseMat,
     taillightMat,
@@ -305,19 +392,21 @@ function buildTrailLine(pts, colorHex) {
 }
 
 /**
- * Interactive 6-mode 1:1 Honda Accord Driving Simulator controller.
+ * Multi-vehicle garage simulator. Keep the legacy public entry point.
  */
 export function createAccordSimulator({ scene, camera, controls, envMap, onStatus, schedule }) {
   let simData = null;
+  let maybachTemplate = null;
   let loadPromise = null;
+  let openRequest = 0;
   let active = false;
   let playing = true;
   let speed = 1.0;
   let camMode = 'overhead'; // 'overhead' | 'follow' | 'driver' | 'doorway'
   let curMode = null;
   let simTime = 0;
-  let wheelAngle = 0;
   let prevCarPos = null;
+  let travelDirection = 1;
   let lastEmitMs = 0;
 
   const simGroup = new THREE.Group();
@@ -325,8 +414,27 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
   simGroup.visible = false;
   scene.add(simGroup);
 
-  const car = buildAccordMesh(envMap);
-  simGroup.add(car.root);
+  let vehicleId = 'long_no_rws';
+  let car = null;
+  let carKey = '';
+  function ensureCar(folded) {
+    const isMaybach = vehicleId === 'long_no_rws' || vehicleId === 'long_rws';
+    const key = vehicleId + '/' + folded + '/' + (isMaybach && maybachTemplate ? 'glb' : 'proc');
+    if (carKey === key) return;
+    const spec = simData.vehicles[vehicleId].vehicle;
+    // S680 mirrors are part of its single sculpted shell. Use the exact
+    // folded-width geometry when a future manoeuvre requires folded mirrors.
+    const next = (isMaybach && maybachTemplate && !folded)
+      ? buildMaybachFromGLB(maybachTemplate, envMap, spec)
+      : buildSedan(envMap, spec, folded);
+    if (car) {
+      simGroup.remove(car.root);
+      car.dispose();
+    }
+    car = next;
+    carKey = key;
+    simGroup.add(car.root);
+  }
 
   const trailGroup = new THREE.Group();
   simGroup.add(trailGroup);
@@ -335,25 +443,48 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
   const followLook = new THREE.Vector3();
   let followInitialized = false;
 
+  async function loadMaybachGLB() {
+    if (maybachTemplate) return maybachTemplate;
+    const manager = new THREE.LoadingManager();
+    manager.setURLModifier(url => url.startsWith(DRACO_PATH) ? url + '?v=20261231v20' : url);
+    const draco = new DRACOLoader(manager).setDecoderPath(DRACO_PATH).setWorkerLimit(2);
+    try {
+      const gltf = await new GLTFLoader(manager).setDRACOLoader(draco).loadAsync(MAYBACH_URL);
+      for (const axle of ['FL','FR','RL','RR']) {
+        if (!gltf.scene.getObjectByName('Wheel_' + axle) || !gltf.scene.getObjectByName('Spin_' + axle))
+          throw new Error('迈巴赫轮组缺失 · ' + axle);
+      }
+      maybachTemplate = gltf.scene;
+      return maybachTemplate;
+    } finally {
+      draco.dispose();
+    }
+  }
+
   async function ensureLoaded() {
     if (simData) return simData;
     if (!loadPromise) {
-      loadPromise = fetch(SIM_URL)
-        .then(r => {
-          if (!r.ok) throw new Error('雅阁仿真轨迹数据加载失败');
+      loadPromise = Promise.all([
+        fetch(SIM_URL).then(r => {
+          if (!r.ok) throw new Error('试驾轨迹数据加载失败');
           return r.json();
-        })
-        .then(data => {
-          simData = data;
-          return data;
-        });
+        }),
+        loadMaybachGLB(),
+      ]).then(([data]) => {
+        simData = data;
+        return data;
+      }).catch(error => {
+        loadPromise = null;
+        throw error;
+      });
     }
     return loadPromise;
   }
 
   function clearTrails() {
     while (trailGroup.children.length) {
-      const ch = trailGroup.children.pop();
+      const ch = trailGroup.children[0];
+      trailGroup.remove(ch);
       ch.geometry?.dispose();
       ch.material?.dispose();
     }
@@ -379,18 +510,22 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
 
     // Shortest-angle interpolation for yaw
     const dyaw = Math.atan2(Math.sin(b[4] - a[4]), Math.cos(b[4] - a[4]));
+    // Interpolate on the verified circular arc in the X/-Z plane.
+    const half = dyaw / 2, angle = (u - 1) * half;
+    const scale = Math.abs(half) < 1e-9 ? u : Math.sin(u * half) / Math.sin(half);
+    const dx = b[1] - a[1], dz = b[3] - a[3];
     return [
       t,
-      lerp(a[1], b[1], u),
+      a[1] + scale * (dx * Math.cos(angle) + dz * Math.sin(angle)),
       lerp(a[2], b[2], u),
-      lerp(a[3], b[3], u),
+      a[3] + scale * (dz * Math.cos(angle) - dx * Math.sin(angle)),
       a[4] + dyaw * u,
       lerp(a[5], b[5], u),
       lerp(a[6], b[6], u),
       b[7],
       lerp(a[8], b[8], u),
       u < 0.5 ? a[9] : b[9],
-      u < 0.5 ? a[10] : b[10],
+      b[10],
     ];
   }
 
@@ -400,21 +535,22 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
     car.root.position.set(x, y, z);
     car.root.rotation.set(0, yaw, pitch);
 
-    // Update wheel spin from actual travel displacement
-    if (prevCarPos) {
-      const dx = x - prevCarPos.x;
-      const dz = z - prevCarPos.z;
-      const ds = Math.hypot(dx, dz);
-      if (ds > 1e-4 && ds < 2.0) {
-        const fwdX = Math.cos(yaw), fwdZ = -Math.sin(yaw);
-        const dir = (dx * fwdX + dz * fwdZ) >= 0 ? 1 : -1;
-        wheelAngle -= (dir * ds) / car.wheelR;
+    // All four contact velocities share one instantaneous turning centre.
+    // A positive local Z is on the right, outside a left-hand turn.
+    const spec = car.spec;
+    const rear = -steer * spec.rear_steer_deg / spec.max_steer_deg;
+    const k = (Math.tan(steer) - Math.tan(rear)) / spec.wheelbase;
+    const travel = prevCarPos ? Math.hypot(x - prevCarPos.x, z - prevCarPos.z) : 0;
+    car.pivots.forEach(({ pivot, z: side, front }, i) => {
+      const longitudinal = 1 + k * side;
+      const lateral = Math.tan(front ? steer : rear);
+      pivot.rotation.y = Math.atan2(lateral, longitudinal);
+      if (travel < 1 && gear) {
+        const ds = gear * travel * Math.cos(rear);
+        car.spinWheels[i].rotation.z -= ds * Math.hypot(longitudinal, lateral) / car.wheelR;
       }
-    }
-    prevCarPos = new THREE.Vector3(x, y, z);
-
-    for (const p of car.frontPivots) p.rotation.y = steer;
-    for (const w of car.spinWheels) w.rotation.z = wheelAngle;
+    });
+    prevCarPos = car.root.position.clone();
 
     // Reverse lamps & brake tail intensity
     car.reverseMat.emissiveIntensity = gear < 0 ? 3.2 : 0.0;
@@ -423,27 +559,33 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
     // Hide cabin roof/glass shell in driver-seat view so sightlines out windshield & West window are crystal clear!
     car.cabinGroup.visible = camMode !== 'driver';
 
+    // Keep the camera on the same side while steering at rest.
+    if (gear) travelDirection = gear;
     // Update simulator camera when follow or driver mode is active
     if (camMode === 'follow' || camMode === 'driver') {
       car.root.updateMatrixWorld(true);
       if (camMode === 'driver') {
-        // LHD driver eye inside 11th-Gen Accord with wide panoramic view over hood & out West sightline window
-        const eyeLocal = new THREE.Vector3(1.56, 1.26, -0.42);
-        const lookLocal = gear < 0
-          ? new THREE.Vector3(-5.0, 1.05, -0.25)
-          : new THREE.Vector3(8.5, 1.22, -0.42);
+        // For rigged Maybach GLB, place driver eye cleanly above hood cowling looking straight over the standing 3-pointed star (or over rear deck when reversing)!
+        const eyeLocal = car.isGLBMaybach
+          ? (travelDirection < 0
+            ? new THREE.Vector3(0.45, 1.62, -0.34)
+            : new THREE.Vector3(2.42, 1.44, -0.36))
+          : new THREE.Vector3(spec.wheelbase - 1.27, spec.height - 0.19, -0.42);
+        const lookLocal = travelDirection < 0
+          ? new THREE.Vector3(-6.2, 0.92, -0.22)
+          : new THREE.Vector3(9.2, 1.16, -0.32);
         const eyeW = eyeLocal.applyMatrix4(car.root.matrixWorld);
         const lookW = lookLocal.applyMatrix4(car.root.matrixWorld);
         camera.position.copy(eyeW);
-        if (Math.abs(camera.fov - 72) > 0.2) {
-          camera.fov = 72;
+        if (Math.abs(camera.fov - 68) > 0.2) {
+          camera.fov = 68;
           camera.updateProjectionMatrix();
         }
         camera.lookAt(lookW);
       } else {
-        // Smooth chase cam behind & above the Accord
-        const behindLocal = new THREE.Vector3(gear < 0 ? 7.6 : -6.2, 3.6, 0.6);
-        const targetLocal = new THREE.Vector3(1.5, 0.85, 0);
+        // Smooth chase cam behind & above the car
+        const behindLocal = new THREE.Vector3(travelDirection < 0 ? spec.length + 2.6 : -6.2, 3.6, 0.6);
+        const targetLocal = new THREE.Vector3(spec.wheelbase/2, 0.85, 0);
         const desiredPos = behindLocal.applyMatrix4(car.root.matrixWorld);
         const desiredLook = targetLocal.applyMatrix4(car.root.matrixWorld);
         if (!followInitialized || dt <= 0) {
@@ -479,6 +621,10 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
       playing,
       speed,
       camMode,
+      vehicleId,
+      mirrorsFolded: curMode.mirrors_folded,
+      foldRecommended: curMode.mirrors_fold_recommended,
+      mirrorCm: curMode.min_mirror_clearance_cm,
       modeId: curMode.id,
       title: curMode.title,
       badge: curMode.badge,
@@ -493,7 +639,7 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
       shifts: curMode.shifts,
       obstacle: frame ? simData.obstacles[frame[9]] : curMode.worst_obstacle,
       phase: frame ? curMode.phases[frame[10]] : '',
-      modes: simData.modes.map(m => ({
+      modes: simData.vehicles[vehicleId].modes.map(m => ({
         id: m.id,
         title: m.title,
         badge: m.badge,
@@ -503,20 +649,53 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
     });
   }
 
+  // Fit all three cars' swept bounds to the visible area above the dock.
+  // Use one framing per manoeuvre so switching models keeps the same view.
+  function frameRoute() {
+    const normal = new THREE.Vector3(-0.38, 1, 0.75).normalize();
+    const right = new THREE.Vector3().crossVectors(camera.up, normal).normalize();
+    const up = new THREE.Vector3().crossVectors(normal, right);
+    const h = globalThis.innerHeight || 900;
+    const dock = document.querySelector?.('.dockWrap')?.getBoundingClientRect();
+    const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const top = tan * (1 - Math.min(0.35, 150/h));
+    const bottom = tan * (1 - 2 * Math.min(0.62, dock ? 1 - (dock.top-10)/h : 0.30));
+    const side = tan * camera.aspect * 0.94;
+    let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+    const point = new THREE.Vector3();
+    for (const { vehicle: v, modes } of Object.values(simData.vehicles)) {
+      const route = modes.find(m => m.id === curMode.id);
+      for (const [, x, y, z, yaw] of route.frames) {
+        const c = Math.cos(yaw), s = Math.sin(yaw);
+        for (const a of [-v.rear_overhang, v.wheelbase + v.front_overhang]) {
+          for (const b of [-v.width_mirrors/2, v.width_mirrors/2]) {
+            for (const elevation of [-0.15, v.height+0.20]) {
+              point.set(x + a*c + b*s, y + elevation, z - a*s + b*c);
+              const rx = point.dot(right), ry = point.dot(up), depth = point.dot(normal);
+              xMin = Math.min(xMin, rx - depth * side);
+              xMax = Math.max(xMax, rx + depth * side);
+              yMin = Math.min(yMin, ry - depth * bottom);
+              yMax = Math.max(yMax, ry + depth * top);
+            }
+          }
+        }
+      }
+    }
+    const depth = Math.max((xMax - xMin)/(2*side), (yMax - yMin)/(top + bottom));
+    camera.position.copy(right).multiplyScalar((xMin + xMax)/2)
+      .addScaledVector(up, (yMin + yMax + depth*(bottom - top))/2)
+      .addScaledVector(normal, depth);
+    controls.target.copy(camera.position).addScaledVector(normal, (0.8 - camera.position.y)/normal.y);
+  }
+
   function positionStaticCamera(mode) {
     controls.autoRotate = false;
     const isPortrait = camera.aspect < 0.78;
     if (mode === 'overhead') {
-      // Crisp elevated SW oblique view showing 4.65m road, R=0.60m curved right step, 3.12m doorway & trails!
+      // Crisp elevated SW oblique view showing 5.46m south road, R=0.60m curved right step, 3.12m doorway & trails!
       camera.fov = isPortrait ? 44 : 38;
       camera.updateProjectionMatrix();
-      if (isPortrait) {
-        camera.position.set(-16.8, 22.0, 27.6);
-        controls.target.set(-4.6, 0.6, 9.8);
-      } else {
-        camera.position.set(-14.2, 16.5, 22.8);
-        controls.target.set(-4.6, 0.8, 9.6);
-      }
+      frameRoute();
       controls.minDistance = 4.0;
       controls.enabled = true;
       controls.update();
@@ -536,7 +715,10 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
   }
 
   async function open(modeId = 'rev_in_west') {
-    await ensureLoaded();
+    const request = ++openRequest;
+    try { await ensureLoaded(); }
+    catch (error) { if (request === openRequest) throw error; }
+    if (request !== openRequest) return;
     active = true;
     simGroup.visible = true;
     setMode(modeId, true);
@@ -545,6 +727,7 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
   }
 
   function close() {
+    openRequest++;
     if (!active) return;
     active = false;
     playing = false;
@@ -554,12 +737,23 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
     schedule?.();
   }
 
-  function setMode(modeId, autoPlay = true) {
+  function setVehicle(id) {
+    if (!active || !simData.vehicle_order.includes(id) || id === vehicleId) return;
+    const progress = clamp(simTime / curMode.duration, 0, 1);
+    vehicleId = id;
+    setMode(curMode.id, playing, progress);
+  }
+
+  function setMode(modeId, autoPlay = true, progress = 0) {
     if (!simData) return;
-    const found = simData.modes.find(m => m.id === modeId) || simData.modes[0];
+    const modes = simData.vehicles[vehicleId].modes;
+    const found = modes.find(m => m.id === modeId) || modes[0];
+    ensureCar(found.mirrors_folded);
+    const reframe = curMode && found.id !== curMode.id;
     curMode = found;
-    simTime = 0;
-    wheelAngle = 0;
+    simTime = found.duration * progress;
+    travelDirection = found.frames.find(f => f[7] && f[0] >= simTime)?.[7] || found.frames.at(-2)[7];
+    for (const wheel of car.spinWheels) wheel.rotation.z = 0;
     prevCarPos = null;
     followInitialized = false;
     playing = autoPlay;
@@ -568,7 +762,8 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
     if (found.trail_l?.length) trailGroup.add(buildTrailLine(found.trail_l, 0xf2c179));
     if (found.trail_r?.length) trailGroup.add(buildTrailLine(found.trail_r, 0x73c2ff));
 
-    applyPose(sampleFrame(curMode, 0), 0);
+    applyPose(sampleFrame(curMode, simTime), 0);
+    if (reframe && camMode === 'overhead') positionStaticCamera(camMode);
     schedule?.();
   }
 
@@ -592,6 +787,7 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
 
   function setProgress(frac) {
     if (!active || !curMode) return;
+    prevCarPos = null;
     simTime = clamp(frac, 0, 1) * curMode.duration;
     applyPose(sampleFrame(curMode, simTime), 0);
     schedule?.();
@@ -624,13 +820,26 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
   }
 
   function dispose() {
+    close();
     clearTrails();
-    car.dispose();
+    car?.dispose();
+    const reusable = new Set();
+    maybachTemplate?.traverse(node => {
+      if (!node.isMesh) return;
+      reusable.add(node.geometry);
+      for (const mat of [node.material].flat()) {
+        reusable.add(mat);
+        for (const value of Object.values(mat)) if (value?.isTexture) reusable.add(value);
+      }
+    });
+    for (const resource of reusable) resource.dispose();
+    scene.remove(simGroup);
   }
 
   return {
     open,
     close,
+    setVehicle,
     setMode,
     setCamMode,
     togglePlay,
@@ -638,6 +847,7 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
     setSpeed,
     update,
     getCarPosition,
+    resize() { if (active) setCamMode(camMode); },
     isActive: () => active,
     isOrbitAllowed: () => active && (camMode === 'overhead' || camMode === 'doorway'),
     dispose,
