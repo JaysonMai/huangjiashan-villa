@@ -97,6 +97,25 @@ function syncUI() {
   $('#subAccord').hidden = activeTab !== 'accord';
 
   for (const btn of all('[data-preset]')) pressed(btn, btn.dataset.preset === preset);
+  const note = $('#renovationNote');
+  if (activeTab !== 'exterior') note.hidden = true;
+  const section = activeTab === 'exterior' && ['site_context','rain','entry_first','entry_section','wind_terrace'].includes(preset);
+  if (preset) {
+    note.hidden = !section;
+    if (section) {
+      note.dataset.view = preset;
+      const descriptions = {
+        site_context: ['红框地块与周边', '沿邻房校正主巷与支巷 · 高度及路宽为示意'],
+        rain: ['西立面雨水短移示意', '西墙一根主管 + 4F/2F 细支管 · 切回常规视角默认显示 V3.3 中庭隐身管'],
+        entry_first: ['打开西入户门', '左手靠西墙起步 · 折返梯直达 3F · 入户厅通西车库'],
+        entry_section: ['入户交通剖视', '西墙起步折返到 3F · 2F 只通北梯和电梯 · 电梯 1F—5F'],
+        wind_terrace: ['二楼严格分户花槽', '墙边至栏杆 7 组满排饱满绿篱 · 零串户缺口 · 独立防风限位'],
+      };
+      const [title, hint] = descriptions[preset];
+      note.querySelector('strong').textContent = title;
+      note.querySelector('small').textContent = hint;
+    }
+  }
   for (const btn of all('[data-station]')) pressed(btn, btn.dataset.station === station3d);
   for (const btn of all('[data-cut]')) pressed(btn, btn.dataset.cut === cutFloor);
 
@@ -155,7 +174,7 @@ async function bootModel() {
   loadFraction = 0;
   renderStatus();
   try {
-    const { createModel } = await import('./model.js?v=20261231v20');
+    const { createModel } = await import('./model.js?v=20261231v32');
     model = createModel({
       container: $('#model'),
       reducedMotion: () => reduced,
@@ -233,7 +252,7 @@ function showPhoto(index) {
   const item = images[photo];
   const image = $('#galleryImage');
   image.alt = item.label;
-  image.src = $('#galleryFull').href = './assets/gallery/' + item.file + '?v=20261231v20';
+  image.src = $('#galleryFull').href = './assets/gallery/' + item.file + '?v=20261231v32';
   $('#galleryLabel').textContent = item.label;
   $('#galleryMeta').textContent = (photo + 1) + ' / ' + images.length + '　' +
     (item.final ? '高清' : 'Gate 3 预览') + '　' + item.width + ' × ' + item.height + '　点击查看原图';
@@ -251,7 +270,7 @@ async function openGallery() {
   const summary = $('#gallerySummary');
   summary.textContent = '正在读取图集…';
   try {
-    const res = await fetch('./assets/gallery/gallery.json?v=20261231v20', {cache:'no-cache'});
+    const res = await fetch('./assets/gallery/gallery.json?v=20261231v32', {cache:'no-cache'});
     if (!res.ok) throw new Error('图集读取失败');
     images = await res.json();
     const ready = images.filter(i => i.final).length;

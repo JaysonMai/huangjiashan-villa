@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js?v=20261231v20';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js?v=20261231v20';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js?v=20261231v32';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js?v=20261231v32';
 
-const SIM_URL = './assets/models/accord_sim.json?v=20261231v20';
-const MAYBACH_URL = './assets/models/maybach_s680.glb?v=20261231v20';
+const SIM_URL = './assets/models/accord_sim.json?v=20261231v32';
+const MAYBACH_URL = './assets/models/maybach_s680.glb?v=20261231v32';
 const DRACO_PATH = './vendor/three/addons/libs/draco/gltf/';
 const { lerp, clamp } = THREE.MathUtils;
 
@@ -446,7 +446,7 @@ export function createAccordSimulator({ scene, camera, controls, envMap, onStatu
   async function loadMaybachGLB() {
     if (maybachTemplate) return maybachTemplate;
     const manager = new THREE.LoadingManager();
-    manager.setURLModifier(url => url.startsWith(DRACO_PATH) ? url + '?v=20261231v20' : url);
+    manager.setURLModifier(url => url.startsWith(DRACO_PATH) ? url + '?v=20261231v32' : url);
     const draco = new DRACOLoader(manager).setDecoderPath(DRACO_PATH).setWorkerLimit(2);
     try {
       const gltf = await new GLTFLoader(manager).setDRACOLoader(draco).loadAsync(MAYBACH_URL);

@@ -6,19 +6,19 @@
   <meta name="theme-color" content="#0b0d12">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>黄家山五层现代宅 · 3D 实景与迈巴赫出入库模拟</title>
-  <link rel="icon" href="./villa.svg?v=20261231v20" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=20261231v20">
+  <link rel="icon" href="./villa.svg?v=20261231v32" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css?v=20261231v32">
   <script type="importmap">
     {"imports":{
-      "three":"./vendor/three/build/three.module.js?v=20261231v20",
+      "three":"./vendor/three/build/three.module.js?v=20261231v32",
       "three/addons/":"./vendor/three/addons/",
-      "./vendor/three/build/three.core.js":"./vendor/three/build/three.core.js?v=20261231v20",
-      "./vendor/three/addons/utils/BufferGeometryUtils.js":"./vendor/three/addons/utils/BufferGeometryUtils.js?v=20261231v20",
-      "./vendor/three/addons/utils/SkeletonUtils.js":"./vendor/three/addons/utils/SkeletonUtils.js?v=20261231v20"
+      "./vendor/three/build/three.core.js":"./vendor/three/build/three.core.js?v=20261231v32",
+      "./vendor/three/addons/utils/BufferGeometryUtils.js":"./vendor/three/addons/utils/BufferGeometryUtils.js?v=20261231v32",
+      "./vendor/three/addons/utils/SkeletonUtils.js":"./vendor/three/addons/utils/SkeletonUtils.js?v=20261231v32"
     }}
   </script>
-  <script src="./vendor/gsap/gsap.min.js?v=20261231v20" defer></script>
-  <script src="./app.js?v=20261231v20" type="module"></script>
+  <script src="./vendor/gsap/gsap.min.js?v=20261231v32" defer></script>
+  <script src="./app.js?v=20261231v32" type="module"></script>
 </head>
 <body data-mode="model3d">
   <svg id="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -44,10 +44,10 @@
       <!-- Brand, status, scene layers and navigation -->
       <header class="topbar">
         <div class="brand">
-          <img src="./villa.svg?v=20261231v20" alt="" width="28" height="30">
+          <img src="./villa.svg?v=20261231v32" alt="" width="28" height="30">
           <div class="brandText">
             <h1>黄家山宅</h1>
-            <small>5F 3D 实模</small>
+            <small title="道路外的景观为示意">3D · 环境示意</small>
           </div>
         </div>
 
@@ -93,8 +93,9 @@
         </div>
       </div>
 
-      <!-- Subtle auto-fading gesture tip -->
+      <!-- Subtle auto-fading gesture tip & renovation context note -->
       <div id="gestureTip" class="glass gestureTip" hidden></div>
+      <div id="renovationNote" class="glass renovationNote" hidden><strong></strong><small></small></div>
 
       <!-- Contextual strip and main navigation -->
       <section class="dockWrap" aria-label="视图与控制">
@@ -105,6 +106,11 @@
           </button>
           <i class="sep"></i>
           <button data-preset="sw" aria-pressed="true">西南全景</button>
+          <button data-preset="site_context">周边环境</button>
+          <button data-preset="rain">雨水走位</button>
+          <button data-preset="entry_first">打开西入户</button>
+          <button data-preset="entry_section">入户剖视</button>
+          <button data-preset="wind_terrace">2F 分户花槽</button>
           <button data-preset="hotwater">5F 露台与热水</button>
           <button data-preset="aerial">高空鸟瞰</button>
           <button data-preset="se">东南立面</button>

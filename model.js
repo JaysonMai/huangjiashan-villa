@@ -1,19 +1,27 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js?v=20261231v20';
-import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js?v=20261231v20';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js?v=20261231v20';
-import { createAccordSimulator } from './accord_sim.js?v=20261231v20';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js?v=20261231v32';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js?v=20261231v32';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js?v=20261231v32';
+import { createAccordSimulator } from './accord_sim.js?v=20261231v32';
+import { addSiteGround, createSiteEnvironment } from './environment.js?v=20261231v32';
+import { createRenovation } from './renovation.js?v=20261231v32';
+import { createNeighborhood } from './neighborhood.js?v=20261231v32';
 
-const MODEL_URL = './assets/models/huangjiashan_walkthrough.glb?v=20261231v20';
-const COORDS_URL = './assets/models/walkthrough_coords.json?v=20261231v20';
+const MODEL_URL = './assets/models/huangjiashan_walkthrough.glb?v=20261231v32';
+const COORDS_URL = './assets/models/walkthrough_coords.json?v=20261231v32';
 const DRACO_PATH = './vendor/three/addons/libs/draco/gltf/';
 const { degToRad, radToDeg, lerp, clamp } = THREE.MathUtils;
 
 // Exterior orbit presets: heading from +Z (south), elevation above horizon, distance & aim in building heights.
 const EXTERIOR_VIEWS = {
-  sw:      { heading: -35, elevation: 14, distance: 2.95, aim: [0, .36, 0] },
+  site_context: { localEye: [27, 200, 108], localAim: [36, 1.8, -28], lens: 53, min: 14 },
+  rain: { heading: -49, elevation: 7, distance: 2.57, aim: [0, .42, 0] },
+  entry_first: { localEye: [0.68, 1.90, 6.72], localAim: [3.30, 1.65, 4.41], lens: 75, min: 1.35 },
+  entry_section: { localEye: [-17.9, 16.7, 25.8], localAim: [5.05, 6.90, 6.76], lens: 48, min: 8.4 },
+  wind_terrace: { localEye: [7.55, 12.75, 22.94], localAim: [7.55, 4.82, 12.12], lens: 52, min: 5.5 },
+  sw:      { heading: -35, elevation: 15.6, distance: 2.95, aim: [0, .44, 0] },
   aerial:  { heading: -25, elevation: 48, distance: 3.30, aim: [0, .40, 0] },
-  se:      { heading:  42, elevation: 14, distance: 3.00, aim: [.04, .36, 0] },
+  se:      { heading:  42, elevation: 6.5, distance: 3.00, aim: [.04, .44, 0] },
   terrace: { heading:  12, elevation: 22, distance: 1.65, aim: [.05, .24, .32] },
   hotwater: { heading: -27, elevation: 26, distance: 4.6, aim: [2.30, 15.55, 2.28] },
 };
@@ -35,22 +43,8 @@ function paintedMap(w, h, paint, repeat = true) {
 }
 
 function buildRuntimeTextures(onTexLoaded = null) {
-  const reflections = paintedMap(512, 256, ctx => {
-    const sky = ctx.createLinearGradient(0, 0, 0, 256);
-    for (const [p, color] of [[0, '#5a7aa0'], [.47, '#eef6ff'], [.51, '#84745d'], [1, '#181a20']]) {
-      sky.addColorStop(p, color);
-    }
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, 512, 256);
-    ctx.fillStyle = '#38414c';
-    for (let i = 0; i < 42; i++) ctx.fillRect(i * 13, 105 + (i * 19 % 26), 11, 40);
-    ctx.fillStyle = '#fff5e7';
-    for (const x of [24, 40, 56, 199, 215, 295, 410, 426]) ctx.fillRect(x, 56, 12, 80);
-  }, false);
-  reflections.mapping = THREE.EquirectangularReflectionMapping;
-
   const texLoader = new THREE.TextureLoader();
-  const loadTileTex = (url, isColor = true) => {
+  const loadSurface = (url, isColor = true) => {
     const t = texLoader.load(url, () => {
       t.needsUpdate = true;
       onTexLoaded?.();
@@ -61,9 +55,9 @@ function buildRuntimeTextures(onTexLoaded = null) {
     return t;
   };
   // Exact 1:1 38V00 300x600mm warm sesame-beige ceramic tile (2 cols x 4 rows = 1.20m x 1.20m staggered running bond)
-  const wallStone = loadTileTex('./assets/textures/tile_38v00_600x300.jpg?v=20261231v20', true);
-  const wallStoneBump = loadTileTex('./assets/textures/tile_38v00_bump.png?v=20261231v20', false);
-  const wallStoneRough = loadTileTex('./assets/textures/tile_38v00_rough.png?v=20261231v20', false);
+  const wallStone = loadSurface('./assets/textures/tile_38v00_600x300.jpg?v=20261231v32', true);
+  const wallStoneBump = loadSurface('./assets/textures/tile_38v00_bump.png?v=20261231v32', false);
+  const wallStoneRough = loadSurface('./assets/textures/tile_38v00_rough.png?v=20261231v32', false);
 
   const roofTile = paintedMap(128, 128, (ctx, w, h) => {
     const g = ctx.createLinearGradient(0, 0, w, 0);
@@ -142,16 +136,9 @@ function buildRuntimeTextures(onTexLoaded = null) {
     }
   });
 
-  const asphaltTex = paintedMap(256, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#2c2f34';
-    ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 3200; i++) {
-      const x = (i * 89 + (i >> 3) * 17) % w;
-      const y = (i * 53 + (i >> 2) * 31) % h;
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,.07)' : (i % 2 === 0 ? 'rgba(0,0,0,.16)' : 'rgba(130,136,144,.08)');
-      ctx.fillRect(x, y, 2, 2);
-    }
-  });
+  const asphaltTex = loadSurface('./assets/environment/asphalt.jpg');
+  const groundMap = loadSurface('./assets/environment/ground.jpg');
+  groundMap.repeat.setScalar(330 / 12);
 
   const solar = paintedMap(256, 256, (ctx, w, h) => {
     ctx.fillStyle = '#98aabd';
@@ -171,7 +158,7 @@ function buildRuntimeTextures(onTexLoaded = null) {
     for (const x of [42, 127, 212]) ctx.fillRect(x, 0, 2, h);
   });
 
-  return { solar, reflections, wallStone, wallStoneBump, wallStoneRough, roofTile, ivoryTile, calacatta, neroMarble, riftOak, travertine, asphaltTex };
+  return { solar, groundMap, wallStone, wallStoneBump, wallStoneRough, roofTile, ivoryTile, calacatta, neroMarble, riftOak, travertine, asphaltTex };
 }
 
 // World-space box projection UVs for procedural maps so joints stay true-to-scale with zero seams.
@@ -193,52 +180,6 @@ function applyBoxUVs(geometry, scaleU = 1, scaleV = 1) {
     uv.setXY(i, u / scaleU, v / scaleV);
   }
   geometry.setAttribute('uv', uv);
-}
-
-function addTurntable(scene, radius) {
-  const grid = paintedMap(1024, 1024, ctx => {
-    ctx.translate(512, 512);
-    const ink = ctx.createRadialGradient(0, 0, 100, 0, 0, 512);
-    ink.addColorStop(0, '#17191f');
-    ink.addColorStop(.9, '#32353c');
-    ink.addColorStop(1, '#1a1c23');
-    ctx.fillStyle = ink;
-    ctx.fillRect(-512, -512, 1024, 1024);
-    for (const r of [220, 290, 360, 430, 475, 507]) {
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.strokeStyle = r < 475 ? '#57534d' : '#b2926c';
-      ctx.lineWidth = r < 475 ? 1.3 : 2;
-      ctx.stroke();
-    }
-    ctx.fillStyle = '#cfa977';
-    for (let i = 0; i < 120; i++) {
-      ctx.fillRect(-1, 478, 2, i % 5 ? 7 : 19);
-      ctx.rotate(Math.PI / 60);
-    }
-  }, false);
-  grid.anisotropy = 4;
-  const grp = new THREE.Group();
-  const top = new THREE.Mesh(
-    new THREE.CircleGeometry(radius, 128),
-    new THREE.MeshStandardMaterial({ map: grid, roughness: .64, metalness: .14 }),
-  );
-  top.rotation.x = -Math.PI / 2;
-  top.receiveShadow = true;
-  grp.add(top);
-  const band = (scale, y, height, color) => {
-    const m = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * scale, radius * scale, height, 128, 1, true),
-      new THREE.MeshBasicMaterial({ color }),
-    );
-    m.position.y = y;
-    grp.add(m);
-  };
-  band(1, -.17, .34, 0x15171c);
-  band(.995, -.36, .04, 0xc79c65);
-  band(.978, -.54, .32, 0x101115);
-  scene.add(grp);
-  return grp;
 }
 
 // Compute camera yaw & pitch from an eye -> look vector (yaw=0 looks along -Z North; +yaw turns West/left).
@@ -265,8 +206,9 @@ export function createModel({
   onHotspotCinema, onAccordStatus, reducedMotion,
 }) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.toneMapping = THREE.NeutralToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMapping = THREE.AgXToneMapping;
+  renderer.toneMappingExposure = 1.12;
+  renderer.localClippingEnabled = true;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
@@ -279,6 +221,7 @@ export function createModel({
   container.append(canvas, pinLayer);
 
   const scene = new THREE.Scene();
+  const environment = createSiteEnvironment(scene, () => schedule());
   const camera = new THREE.PerspectiveCamera(34, 1, 0.08, 600);
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
@@ -293,7 +236,7 @@ export function createModel({
   const texLib = buildRuntimeTextures(() => schedule());
   const manager = new THREE.LoadingManager();
   const gltfLoader = new GLTFLoader(manager);
-  manager.setURLModifier(url => url.startsWith(DRACO_PATH) ? url + '?v=20261231v20' : url);
+  manager.setURLModifier(url => url.startsWith(DRACO_PATH) ? url + '?v=20261231v32' : url);
   const dracoLoader = new DRACOLoader(manager);
   dracoLoader.setWorkerLimit(window.innerWidth < 800 ? 2 : 4);
   dracoLoader.setDecoderPath(DRACO_PATH);
@@ -310,7 +253,19 @@ export function createModel({
   let tourPlaying = false;
 
   let coords = null;
-  let rootGroup = null, turntable = null;
+  let rootGroup = null, renovation = null, neighborhood = null;
+  let renovationMode = 'sw';
+  function showRenovation(mode) {
+    renovationMode = mode;
+    renovation?.show(mode);
+    neighborhood?.show(mode);
+    camera.near = mode === 'site_context' ? 3 : .08;
+    camera.updateProjectionMatrix();
+    if (scene.fog) {
+      scene.fog.near = mode === 'site_context' ? 186 : 92;
+      scene.fog.far = mode === 'site_context' ? 405 : 166;
+    }
+  }
   let groups = {};
   let entryGlass = { atrium: null, dining: null };
   let allGlassMats = [];
@@ -498,7 +453,7 @@ export function createModel({
   }
 
   function projectScreenPins() {
-    const showExt = viewMode === 'exterior' && !tourPlaying && !flight && !accordSim?.isActive() &&
+    const showExt = viewMode === 'exterior' && renovationMode === 'sw' && !tourPlaying && !flight && !accordSim?.isActive() &&
       !cctvOverlay && controls.target.y < 15 + coords.three_offset[1];
     for (const p of extPins) {
       if (!showExt) { p.button.hidden = true; continue; }
@@ -685,6 +640,7 @@ export function createModel({
     }
     const leavingCctv = inCctv();
     viewMode = nextMode;
+    if (nextMode !== 'exterior') showRenovation('sw');
     if (leavingCctv) {
       clearInterval(cctvPatrolTimer);
       cctvPatrolTimer = currentCctvId = null;
@@ -722,11 +678,11 @@ export function createModel({
     if (!loaded || !accordSim) return;
     killFlights();
     if (rootGroup) rootGroup.visible = true;
-    if (turntable) turntable.visible = true;
     setViewModeInternal('exterior');
     currentStation = null;
     onStationChange?.(null);
     onPresetChange?.(preset = null);
+    showRenovation('sw');
     return accordSim.open(modeId);
   }
 
@@ -810,6 +766,7 @@ export function createModel({
   // Fly smoothly from ANY state into a named interior/terrace station!
   function flyToStation(stationId) {
     if (!loaded || !coords?.stations[stationId]) return;
+    showRenovation('sw');
     killFlights();
     const st = coords.stations[stationId];
     const targetEye = new THREE.Vector3(...st.eye);
@@ -942,7 +899,6 @@ export function createModel({
     }
     if (floor === '2f' || floor === '3f') dollhouseFloor = floor;
     if (rootGroup) rootGroup.visible = true;
-    if (turntable) turntable.visible = true;
     setViewModeInternal('dollhouse');
     onPresetChange?.(preset = null);
 
@@ -965,6 +921,12 @@ export function createModel({
 
   function exteriorPose(id) {
     const view = EXTERIOR_VIEWS[id] || EXTERIOR_VIEWS.sw;
+    if (view.localEye) {
+      const extTarget = new THREE.Vector3(...view.localAim).add(rootGroup.position);
+      const extPos = new THREE.Vector3(...view.localEye).add(rootGroup.position);
+      if (id !== 'entry_first') extPos.sub(extTarget).multiplyScalar(fit).add(extTarget);
+      return { extTarget, extPos, minDistance: view.min, fov: view.lens };
+    }
     const roof = id === 'hotwater';
     const extTarget = new THREE.Vector3(...view.aim);
     if (roof) extTarget.add(rootGroup.position);
@@ -983,8 +945,9 @@ export function createModel({
     const { extTarget, extPos, minDistance, fov } = exteriorPose(targetPreset);
 
     if (rootGroup) rootGroup.visible = true;
-    if (turntable) turntable.visible = true;
     setViewModeInternal('exterior');
+    showRenovation(['rain', 'entry_first', 'entry_section', 'wind_terrace', 'site_context'].includes(targetPreset) ? targetPreset : 'sw');
+    renderer.shadowMap.needsUpdate = true;
     onPresetChange?.(preset = targetPreset);
     currentStation = null;
     onStationChange?.(null);
@@ -1034,9 +997,9 @@ export function createModel({
     if (!loaded || !coords) return;
     killFlights();
     if (rootGroup) rootGroup.visible = true;
-    if (turntable) turntable.visible = true;
     if (groups.GRP_Dollhouse_Cap) groups.GRP_Dollhouse_Cap.visible = true;
 
+    showRenovation('sw');
     const steps = coords.fly_paths.one_take_tour;
     tourPlaying = true;
     controls.enabled = false;
@@ -1610,11 +1573,10 @@ export function createModel({
       if (mname === 'MAT_CCTV_Solar') {
         applyBoxUVs(obj.geometry, .062, .062);
         mat.color.setHex(0xffffff);
-        Object.assign(mat, { map: texLib.solar, roughness: .19, metalness: .36,
-          envMap: texLib.reflections, envMapIntensity: .58 });
+        Object.assign(mat, { map: texLib.solar, roughness: .19, metalness: .36 });
       } else if (mname === 'MAT_CCTV_Alloy') {
         mat.color.setHex(0xc6cdd4);
-        Object.assign(mat, { metalness: .74, roughness: .42, envMap: texLib.reflections, envMapIntensity: .86 });
+        Object.assign(mat, { metalness: .74, roughness: .42 });
       } else if (mname === 'MAT_CCTV_Beam') {
         obj.castShadow = obj.receiveShadow = false;
         mat.color.setHex(0xff9a3b);
@@ -1636,38 +1598,28 @@ export function createModel({
         mat.color.setHex(0xffffff);
         mat.roughness = 0.96; // multiplied by roughnessMap: 0.28..0.38 glossy ceramic tile face, 0.88 matte grout!
         mat.metalness = 0.04;
-        mat.envMap = texLib.reflections;
-        mat.envMapIntensity = 0.46;
         mat.side = THREE.DoubleSide;
       } else if (mname === 'MAT_EXT_RoofTile') {
         applyBoxUVs(obj.geometry, 0.45, 0.45);
         mat.map = texLib.roofTile;
         mat.color.setHex(0xffffff);
         mat.roughness = 0.42;
-        mat.envMap = texLib.reflections;
-        mat.envMapIntensity = 0.42;
         mat.side = THREE.DoubleSide;
       } else if (mname === 'MAT_INT_IvoryTile') {
         applyBoxUVs(obj.geometry, 1.2, 1.2);
         mat.map = texLib.ivoryTile;
         mat.color.setHex(0xffffff);
         mat.roughness = 0.25;
-        mat.envMap = texLib.reflections;
-        mat.envMapIntensity = 0.35;
       } else if (mname === 'MAT_INT_Calacatta') {
         applyBoxUVs(obj.geometry, 2.8, 2.8);
         mat.map = texLib.calacatta;
         mat.color.setHex(0xffffff);
         mat.roughness = 0.24;
-        mat.envMap = texLib.reflections;
-        mat.envMapIntensity = 0.45;
       } else if (mname === 'MAT_INT_NeroMarble') {
         applyBoxUVs(obj.geometry, 1.6, 1.6);
         mat.map = texLib.neroMarble;
         mat.color.setHex(0xffffff);
         mat.roughness = 0.22;
-        mat.envMap = texLib.reflections;
-        mat.envMapIntensity = 0.65;
       } else if (mname === 'MAT_INT_RiftOak') {
         applyBoxUVs(obj.geometry, 0.85, 1.8);
         mat.map = texLib.riftOak;
@@ -1706,22 +1658,20 @@ export function createModel({
         mat.emissive = new THREE.Color(0x20e66a);
         mat.emissiveIntensity = 2.4;
       } else if (mname === 'MAT_SITE_Asphalt') {
-        applyBoxUVs(obj.geometry, 2.2, 2.2);
+        applyBoxUVs(obj.geometry, 2.1, 2.1);
         mat.map = texLib.asphaltTex;
-        mat.color.setHex(0xffffff);
-        mat.roughness = 0.90;
+        mat.bumpMap = texLib.asphaltTex;
+        mat.bumpScale = 0.018;
+        mat.color.setHex(0xadaeb0);
+        mat.roughness = 0.91;
       } else if (mname === 'MAT_GAR_Epoxy') {
         mat.roughness = 0.28;
-        mat.envMap = texLib.reflections;
-        mat.envMapIntensity = 0.35;
       } else if (isGlass) {
         mat.transparent = true;
         mat.depthWrite = false;
         mat.side = THREE.DoubleSide;
-        mat.envMap = texLib.reflections;
-        mat.envMapIntensity = 1.15;
-        mat.roughness = 0.08;
-        mat.metalness = 0.14;
+        mat.roughness = mname.includes('Smoke') ? 0.19 : 0.115;
+        mat.metalness = 0.27;
         mat.userData.baseColor = mat.color.clone();
         mat.userData.isWindowGlass = mname === 'MAT_EXT_GlassClear' || mname === 'MAT_F2I_Glass'
           || mname === 'MAT_ENTRY_GlassAtrium' || mname === 'MAT_ENTRY_GlassDining';
@@ -1740,7 +1690,7 @@ export function createModel({
         } else if (mname.includes('Smoke')) {
           mat.opacity = 0.44;
         } else {
-          mat.opacity = 0.34;
+          mat.opacity = mname === 'MAT_EXT_GlassClear' ? 0.30 : 0.34;
         }
         allGlassMats.push(mat);
       } else if (isDrape) {
@@ -1750,27 +1700,25 @@ export function createModel({
           mat.opacity = 0.42;
           mat.depthWrite = false;
         }
-      } else if (/Metal|Brass|Steel|Graphite|RoofRidge/i.test(mname)) {
-        mat.envMap = texLib.reflections;
-        mat.envMapIntensity = 0.68;
       }
       mat.needsUpdate = true;
     });
   }
 
   function setupLighting() {
-    const sky = new THREE.HemisphereLight(0xe4f0ff, 0xaba091, 2.0);
+    const sky = new THREE.HemisphereLight(0xe4ecff, 0x9b907b, 1.0);
     const key = new THREE.DirectionalLight(0xfff4e3, 3.0);
-    const rim = new THREE.DirectionalLight(0xd2e4ff, 0.95);
+    const rim = new THREE.DirectionalLight(0xd2e4ff, 0.25);
     key.target.position.set(0, 9, 0);
-    key.position.set(16, 38, 32);
+    key.position.set(-30, 35, 11);
     rim.position.set(-18, 12, -22);
     key.castShadow = true;
-    const res = window.innerWidth < 800 ? 1024 : 2048;
+    const res = Math.min(renderer.capabilities.maxTextureSize, window.innerWidth < 800 ? 1024 : 2048);
     key.shadow.mapSize.set(res, res);
     Object.assign(key.shadow.camera, { left: -19, right: 19, top: 19, bottom: -19, near: 1, far: 85 });
     key.shadow.camera.updateProjectionMatrix();
-    key.shadow.normalBias = 0.025;
+    key.shadow.normalBias = 0.016;
+    key.shadow.radius = 2.8;
     key.shadow.bias = -0.00015;
     scene.add(sky, key, key.target, rim);
 
@@ -1801,22 +1749,25 @@ export function createModel({
       return l;
     });
 
-    const duskColor = new THREE.Color(0x759bff);
+    const duskColor = new THREE.Color(0xa1b6e6);
     const amber = new THREE.Color(0xffbd73);
 
     return (nightMix, indoorMix) => {
+      environment.update(nightMix, indoorMix);
       sky.color.setHex(0xe4f0ff).lerp(duskColor, nightMix * (1 - indoorMix * 0.6));
       key.color.setHex(0xfff4e3).lerp(duskColor, nightMix * (1 - indoorMix * 0.5));
       rim.color.setHex(0xd2e4ff).lerp(duskColor, nightMix);
-      sky.intensity = lerp(lerp(2.05, 0.78, nightMix), 1.65, indoorMix);
-      key.intensity = lerp(3.05, 0.95, nightMix);
-      rim.intensity = lerp(0.95, 0.85, nightMix);
+      sky.intensity = lerp(lerp(0.94, 0.55, nightMix), 1.23, indoorMix);
+      key.intensity = lerp(3.1, 0.32, nightMix);
+      key.shadow.intensity = lerp(0.93, 0.18, nightMix);
+      rim.intensity = lerp(0.26, 0.36, nightMix);
+      renderer.toneMappingExposure = lerp(1.12, 0.94, nightMix);
 
       for (const item of indoorLights) {
         const targetInt = lerp(item.base, item.boost, Math.max(indoorMix, nightMix * 0.85));
         item.light.intensity = targetInt;
       }
-      for (const l of exteriorAccents) l.intensity = 3.8 * nightMix;
+      for (const l of exteriorAccents) l.intensity = 8 * nightMix;
       for (const m of fixtureMats) m.emissiveIntensity = 5.2 * nightMix;
       for (const m of ledMats) m.emissiveIntensity = lerp(1.5, 2.8, Math.max(nightMix, indoorMix * 0.6));
       for (const gm of allGlassMats) {
@@ -1883,13 +1834,21 @@ export function createModel({
     syncDollhouseCaps();
     scene.add(rootGroup);
 
+    renovation = createRenovation(scene, rootGroup);
     const bounds = new THREE.Box3().setFromObject(groups.GRP_Exterior_Base || rootGroup);
     if (groups.GRP_F3_Exterior) bounds.expandByObject(groups.GRP_F3_Exterior);
     if (groups.GRP_Dollhouse_Cap) bounds.expandByObject(groups.GRP_Dollhouse_Cap);
     const size = bounds.getSize(new THREE.Vector3());
     unit = size.y;
-    turntable = addTurntable(scene, Math.hypot(size.x, size.z) * 0.72);
-    turntable.position.y = -0.28;
+    const roadMaterials = Object.fromEntries(
+      (groups.GRP_Site_Road?.children || []).map(mesh => [mesh.material?.name, mesh.material]),
+    );
+    addSiteGround(scene, coords.three_offset, {
+      asphalt: roadMaterials.MAT_SITE_Asphalt,
+      kerb: roadMaterials.MAT_SITE_Kerb,
+      paint: roadMaterials.MAT_SITE_Paint,
+    }, texLib.groundMap, false);
+    neighborhood = createNeighborhood(scene);
     illuminate = setupLighting();
     illuminate(lightState.mix = Number(night), 0);
 
@@ -1904,7 +1863,6 @@ export function createModel({
       scene,
       camera,
       controls,
-      envMap: texLib.reflections,
       onStatus(status) {
         const clip = status.active && status.camMode === 'overhead' ? garageCut : noCut;
         if (renderer.clippingPlanes !== clip) {
@@ -1961,7 +1919,9 @@ export function createModel({
     window.removeEventListener('keyup', onKeyUp);
     controls.dispose();
     accordSim?.dispose();
+    environment.dispose();
     for (const tex of Object.values(texLib)) tex.dispose();
+    scene.traverse(node => { if (node.isSprite) node.material?.map?.dispose(); });
     scene.traverse(node => {
       node.shadow?.dispose();
       node.geometry?.dispose();

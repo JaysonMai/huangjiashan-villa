@@ -459,3 +459,20 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent-hi);
   #gallery header > div { display: flex; gap: 12px; align-items: baseline }
   #gallery button, #galleryImages button { height: 30px }
 }
+
+/* View-specific notes for the four renovation views */
+.renovationNote {
+  position: absolute;
+  top: calc(var(--top) + 62px);
+  left: var(--pad-x);
+  display: grid;
+  gap: 3px;
+  max-width: min(88vw, 410px);
+  padding: 9px 12px;
+  border-radius: 11px;
+  pointer-events: none;
+}
+.renovationNote strong { font-size: 13px; }
+.renovationNote small { color: var(--muted); font-size: 11px; }
+.renovationNote[data-view="rain"] { border-left: 2px solid #82cfea; }
+.renovationNote[data-view="wind_terrace"] { border-left: 2px solid #aacd90; }
